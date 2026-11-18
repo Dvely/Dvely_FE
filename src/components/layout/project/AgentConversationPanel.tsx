@@ -9,9 +9,8 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
-import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { SendHorizontal } from 'lucide-react';
+import { CheckCircle2, SendHorizontal } from 'lucide-react';
 import {
   postConversationMessageCreate,
   postProjectConversationCreate,
@@ -49,8 +48,11 @@ import {
   shouldReturnInputToUser,
 } from '@/lib/runLimit';
 import { takeComposerDraft } from '@/lib/composerDraft';
+import { agentReturnPath } from '@/lib/setupReturn';
+import { useLeaveForSetup } from '@/hooks/useLeaveForSetup';
 import { refreshUserInfoInBackground } from '@/api/user';
 import AppAlertDialog from '@/components/common/AppAlertDialog';
+import AiKeySheet from '@/components/layout/project/AiKeySheet';
 import { ChunkErrorBoundary } from '@/components/common/ChunkErrorBoundary';
 import AgentApprovalCard from '@/components/layout/project/AgentApprovalCard';
 import AgentRetryCard from '@/components/layout/project/AgentRetryCard';
@@ -74,6 +76,8 @@ import {
   toMessageTone,
 } from '@/components/layout/project/chatMessageKind.utils';
 import type { ConversationMessage } from '@/types/chat.type';
+import AgentTaskLogHistory from '@/components/layout/project/AgentTaskLogHistory';
+import { findTaskLogAnchors } from '@/lib/agentTaskLog';
 
 /*
   마크다운 렌더러는 따로 받는다.
@@ -125,6 +129,13 @@ type AgentConversationPanelProps = {
    * 안 된다. 화면이 스스로 지우는 대신 서버에 다시 물어 맞춘다.
    */
   restoreToken?: number;
+  /**
+   * 맡겨 둔 입력을 지금 찾아가도 되는지. 어느 대화를 열지 아직 모를 때는 false 다.
+   *
+   * 찾아가는 순간 맡김이 지워진다. 대화 목록을 읽는 동안 잠깐 뜨는 빈 패널이 먼저 찾아가면
+   * 자리가 안 맞아 그대로 버려지고, 정작 그 대화가 열렸을 때는 남은 것이 없다.
+   */
+  canRestoreDraft?: boolean;
   projectId: number;
   projectName: string;
   conversationId: number | null;
@@ -278,6 +289,7 @@ function AgentConversationPanel({
   isDeployInFlight = false,
   onCloudConnectRequired,
   restoreToken = 0,
+  canRestoreDraft = true,
 }: AgentConversationPanelProps) {
   /*
     홈에서 넘어온 요청은 입력창에 먼저 담아 둔다.
@@ -395,7 +407,20 @@ function AgentConversationPanel({
     { kind: 'navigate' }
   > | null>(null);
 
-  const navigate = useNavigate();
+  /*
+    키를 넣으러 설정에 갔다가 이 대화로 돌아온다. 적던 말도 맡겨 두고 간다 —
+    AI_CREDENTIAL_NOT_REGISTERED 로 막히면 보내려던 말이 입력창에 돌아와 있는데, 그대로
+    떠나면 그 말이 사라진다.
+  */
+  const returnPath = agentReturnPath(projectId, conversationId, isNewConversation);
+  const leaveForSetup = useLeaveForSetup(returnPath);
+  /*
+    키는 대화를 떠나지 않고 시트에서 넣는다. 저장하면 시트가 닫히고, 배너가 있던 자리에
+    무엇이 바뀌었는지 한 줄을 남긴다 — 화면이 조용히 바뀌면 됐는지 알 수 없다. 다음
+    말을 보내면 걷힌다.
+  */
+  const [isKeySheetOpen, setIsKeySheetOpen] = useState(false);
+  const [keyNotice, setKeyNotice] = useState<string | null>(null);
 
   const showApiError = useCallback((error: unknown) => {
     setAlertMessage(formatApiErrorMessage(error));
@@ -509,6 +534,14 @@ function AgentConversationPanel({
     const coveredId = findCardCoveredMessageId(merged, answeredClarification?.taskId ?? null);
     return coveredId == null ? merged : merged.filter((m) => m.messageId !== coveredId);
   }, [serverMessages, overlayMessages, answeredClarification]);
+
+  /*
+    지난 작업의 진행 기록을 펼칠 자리. 작업마다 마지막으로 매듭지은 줄 하나다.
+
+    지금 도는 작업은 빼고 그린다(아래 liveTaskId) — 그 기록은 대화 끝에서 실시간으로
+    보이고 있어서, 위 줄에서 또 펼치면 같은 것이 두 군데 뜬다.
+  */
+  const taskLogAnchors = useMemo(() => findTaskLogAnchors(displayMessages), [displayMessages]);
   const pollAbortRef = useRef<AbortController | null>(null);
 
   /*
@@ -613,11 +646,12 @@ function AgentConversationPanel({
     다닐 때마다 돌아보지만, 자리가 맞지 않으면 아무 일도 하지 않는다.
   */
   useEffect(() => {
+    if (!canRestoreDraft) return;
     const restored = takeComposerDraft({ projectId, conversationId });
     if (!restored) return;
 
     setInput((current) => (current.trim() ? current : restored));
-  }, [projectId, conversationId]);
+  }, [projectId, conversationId, canRestoreDraft]);
 
   const sendMessageMutation = useMutation({
     mutationFn: async (content: string) => {
@@ -1324,15 +1358,17 @@ function AgentConversationPanel({
   });
 
   const isSending = sendMessageMutation.isPending;
-  const isInputLocked =
-    hasNoByokProvider ||
-    isSending ||
-    isAssistantReplying ||
-    submitInputMutation.isPending ||
-    retryMutation.isPending;
-
   // 세 경로 모두 mutationFn 안에서 태스크가 끝날 때까지 폴링하므로, 이 값이 참인 동안이 곧 작업 구간이다
-  const isAgentTaskActive = isInputLocked || decideApprovalMutation.isPending;
+  const isTaskInFlight =
+    isSending || isAssistantReplying || submitInputMutation.isPending || retryMutation.isPending;
+  const isInputLocked = hasNoByokProvider || isTaskInFlight;
+
+  /*
+    키가 없어 입력을 막은 것은 작업이 아니다. 예전에는 입력 잠금을 그대로 썼는데, 그러면 키를
+    등록하지 않은 사용자의 프로젝트 화면이 "에이전트 작업이 컨테이너를 쓰는 중" 으로 프리뷰 닫기를
+    잠갔다(#184 로컬 실측). 그 사용자도 직접 띄운 프리뷰로 상한에 걸린다.
+  */
+  const isAgentTaskActive = isTaskInFlight || decideApprovalMutation.isPending;
 
   useEffect(() => {
     onAgentTaskActiveChange?.(isAgentTaskActive);
@@ -1370,6 +1406,17 @@ function AgentConversationPanel({
     container.scrollTop = container.scrollHeight;
     isNearBottomRef.current = true;
     setHasUnseenBelow(false);
+  }, []);
+
+  /*
+    지난 작업의 기록을 펼치면 바닥에서 놓아 준다.
+
+    펼친 사람은 그 줄을 읽으려는 것이다. 바닥에 붙어 있던 채로 두면 기록이 아래로
+    자라는 만큼 아래 ResizeObserver 가 바닥으로 끌어내려서, 방금 누른 줄과 기록의 앞부분이
+    위로 밀려 사라진다. 다시 바닥으로 내려오면 handleScroll 이 도로 붙인다.
+  */
+  const releaseBottomPin = useCallback(() => {
+    isNearBottomRef.current = false;
   }, []);
 
   const handleScroll = useCallback(() => {
@@ -1429,9 +1476,15 @@ function AgentConversationPanel({
   }, [scrollToBottom]);
 
   const showMessageSkeletons = isMessagesLoading && displayMessages.length === 0;
+  /** 지금 대화 끝에서 실시간으로 기록을 보여 주는 작업. 그 작업의 줄에는 펼치기를 붙이지 않는다 */
+  const liveTaskId = isSending || isAssistantReplying ? runningTaskId : null;
+  /*
+    대화가 하나도 없는 프로젝트에서도 띄운다. 예전에는 "새 대화" 를 눌렀을 때만 떠서, 막
+    만든 프로젝트에 처음 들어온 사람에게는 빈 화면만 보였다 — 가장 안내가 필요한 순간이다.
+  */
   const showWelcome =
     !showMessageSkeletons &&
-    isNewConversation &&
+    (isNewConversation || conversationId == null) &&
     !isSending &&
     !isAssistantReplying &&
     displayMessages.length === 0;
@@ -1439,6 +1492,7 @@ function AgentConversationPanel({
   const handleSend = () => {
     const content = input.trim();
     if (!content || isInputLocked) return;
+    setKeyNotice(null);
 
     // 내가 방금 보낸 말은 어디에 있었든 보여야 한다. 위로 올라가 읽던 중이었대도
     // 전송은 "지금 여기로 돌아가겠다"는 뜻이다
@@ -1465,6 +1519,18 @@ function AgentConversationPanel({
     setAlertMessage(null);
     setAlertNavigation(null);
   };
+
+  /*
+    지금 보이는 카드가 방금 결정을 보낸 그 카드인가(#173).
+
+    결정 요청은 이어 달리는 폴링이 끝날 때까지 처리 중이다. 그 사이 승인 조회가 **다음 승인**을
+    먼저 집으면 새 카드가 뜨는데, 처리 중을 그대로 넘기면 아직 누르지 않은 카드가 "처리 중"
+    으로 보인다 — 이미 보낸 것처럼 읽힌다. "처리 중" 은 보낸 카드에만 쓰고, 나머지는
+    `blockedReason` 으로 잠근다.
+  */
+  const isDecidingActiveApproval =
+    decideApprovalMutation.isPending &&
+    decideApprovalMutation.variables?.approvalId === activeApproval?.approvalId;
 
   const handleDecideApproval = (
     action: 'approve' | 'reject',
@@ -1535,15 +1601,39 @@ function AgentConversationPanel({
               <div className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3.5 py-3 text-[13px] leading-relaxed text-[#475569]">
                 안녕하세요! <span className="font-semibold text-[#0f172a]">{projectName}</span>{' '}
                 워크스페이스입니다. 메시지를 입력하면 대화가 시작됩니다.
+                {/*
+                  무엇을 적어야 하는지와, 보내면 무슨 일이 일어나는지. 뒤의 것은 기본 승인
+                  정책 기준이다(프로젝트를 만들면 모두 켜져 있다). 끄면 묻지 않고 진행한다.
+                */}
+                <p className="mt-2.5 text-[12px] font-semibold text-[#334155]">
+                  이렇게 적으면 원하는 것에 가깝게 만듭니다
+                </p>
+                <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-[#64748b]">
+                  <li>· 누가 무엇을 하는 서비스인지 — "팀원이 할 일을 나눠 맡는 앱"</li>
+                  <li>· 꼭 있어야 할 기능 — 회원가입, 마감일, 검색 같은 것</li>
+                  <li>· 원하는 분위기 — "차분한 남색, 카드형 목록"</li>
+                </ul>
+                <p className="mt-2 text-[12px] text-[#64748b]">
+                  보내면 에이전트가 모르는 것은 먼저 묻고, 계획을 보여 주고 승인을 받은 뒤 만듭니다.
+                  결과는 오른쪽 프리뷰에서 바로 확인할 수 있습니다.
+                </p>
               </div>
             ) : null}
             {showMessageSkeletons
               ? [0, 1, 2, 3].map((item) => (
                   <AssistantReplySkeleton key={`message-skeleton-${item}`} />
                 ))
-              : displayMessages.map((message) => (
-                  <MessageBubble key={message.messageId} message={message} />
-                ))}
+              : displayMessages.map((message) => {
+                  const logTaskId = taskLogAnchors.get(message.messageId) ?? null;
+                  return (
+                    <MessageBubble
+                      key={message.messageId}
+                      message={message}
+                      logTaskId={logTaskId !== liveTaskId ? logTaskId : null}
+                      onTaskLogExpand={releaseBottomPin}
+                    />
+                  );
+                })}
             {/*
             무엇을 정했는지. 답하는 폼이 사라진 자리를 대신하는 **읽기 전용** 기록이다.
 
@@ -1560,7 +1650,30 @@ function AgentConversationPanel({
               <AgentApprovalCard
                 key={activeApproval.approvalId}
                 approval={activeApproval}
-                isBusy={decideApprovalMutation.isPending}
+                isBusy={isDecidingActiveApproval}
+                /*
+                  `handleDecideApproval` 은 `isAssistantReplying` 이면 그냥 돌아간다. 그런데
+                  카드에 그 사실을 넘기지 않아서, 그동안 버튼이 **멀쩡히 활성으로 그려졌다.**
+                  눌러도 아무 일도 안 일어나고 안내도 없었다(#173).
+
+                  이 구간은 길지 않다. 승인을 보는 조회(10초 주기)가 태스크 폴링(2초, 뒤에는
+                  5초)보다 먼저 승인을 집으면 생기는 틈이고, `WAITING_APPROVAL` 은 폴링을
+                  멈추는 상태라 다음 주기에 곧 풀린다 — 길어야 한 주기다.
+
+                  그래서 **보낼 수 있게 푸는 대신 잠그고 이유를 말한다.** 응답 상태를 무시하고
+                  보내려면 도는 폴링을 중단시켜야 하는데, 그 중단이 일으키는 상태 되돌림과
+                  경쟁하게 된다 — 조용히 무시하던 문제를 조용히 어긋나는 문제로 바꾸는 셈이다.
+
+                  잠그는 조건은 `handleDecideApproval` 이 돌아가는 조건과 같다. 하나라도 어긋나면
+                  그 틈에서 다시 조용히 무시된다. 결정을 보낸 뒤 이어 달리는 동안 뜬 새 카드도
+                  여기서 잠긴다(`isDecidingActiveApproval` 참고).
+                */
+                blockedReason={
+                  (decideApprovalMutation.isPending || isAssistantReplying) &&
+                  !isDecidingActiveApproval
+                    ? '진행 중인 작업 상태를 확인하는 중입니다. 곧 결정할 수 있습니다.'
+                    : null
+                }
                 onApprove={(payload) => handleDecideApproval('approve', payload)}
                 onReject={(option) => handleDecideApproval('reject', undefined, option)}
               />
@@ -1676,6 +1789,15 @@ function AgentConversationPanel({
           크레딧이 없는 키는 서버도 미리 알 수 없어 보낸 뒤에야 드러난다. 그때는 오류
           안내가 다른 제공자를 권하는데, 이 셀렉트가 그 말이 가리키는 자리다.
         */}
+        {keyNotice && !hasNoByokProvider ? (
+          <p
+            role="status"
+            className="mb-2 flex items-center gap-1.5 rounded-xl border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-[12px] font-medium text-[#15803d]"
+          >
+            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+            {keyNotice}
+          </p>
+        ) : null}
         {hasNoByokProvider ? (
           <div className="mb-2 flex flex-col gap-2 rounded-xl border border-[#fde68a] bg-[#fffbeb] px-3 py-2.5">
             <p className="text-[12px] leading-relaxed text-[#92400e]">
@@ -1684,9 +1806,7 @@ function AgentConversationPanel({
             </p>
             <button
               type="button"
-              onClick={() =>
-                void navigate({ to: '/settings', search: { section: 'ai-credentials' } })
-              }
+              onClick={() => setIsKeySheetOpen(true)}
               className="h-8 cursor-pointer self-start rounded-lg bg-[#7c3aed] px-3 text-[12px] font-semibold text-white transition hover:bg-[#6d28d9]"
             >
               AI API 키 등록하러 가기
@@ -1753,6 +1873,16 @@ function AgentConversationPanel({
         </div>
       </footer>
 
+      <AiKeySheet
+        open={isKeySheetOpen}
+        onOpenChange={setIsKeySheetOpen}
+        returnPath={returnPath}
+        onSaved={(vendorLabel) => {
+          setAlertMessage(null);
+          setAlertNavigation(null);
+          setKeyNotice(`${vendorLabel} 키를 등록했습니다. 이제 보내면 이 키로 실행됩니다.`);
+        }}
+      />
       <AppAlertDialog
         open={alertMessage != null}
         message={alertMessage ?? ''}
@@ -1760,11 +1890,17 @@ function AgentConversationPanel({
           alertNavigation
             ? {
                 label: alertNavigation.label,
-                onClick: () =>
-                  void navigate({
-                    to: alertNavigation.to,
-                    search: alertNavigation.search ?? {},
-                  }),
+                onClick: () => {
+                  // 키 등록은 시트에서 끝난다. 다른 화면으로 가야 하는 안내만 화면을 옮긴다
+                  if (
+                    alertNavigation.to === '/settings' &&
+                    alertNavigation.search?.section === 'ai-credentials'
+                  ) {
+                    setIsKeySheetOpen(true);
+                    return;
+                  }
+                  leaveForSetup({ to: alertNavigation.to, search: alertNavigation.search });
+                },
               }
             : undefined
         }
@@ -1776,6 +1912,9 @@ function AgentConversationPanel({
 
 type MessageBubbleProps = {
   message: ConversationMessage;
+  /** 이 줄 아래에 펼칠 지난 작업. 없으면 펼치기를 그리지 않는다 */
+  logTaskId?: string | null;
+  onTaskLogExpand?: () => void;
 };
 
 const MESSAGE_URL_REGEX = /(https?:\/\/[^\s]+)/g;
@@ -1868,7 +2007,7 @@ const ASSISTANT_TONE_CLASS = {
   failed: 'rounded-xl border-l-2 border-[#fca5a5] bg-[#fef2f2] px-3.5 py-3 text-[#b91c1c]',
 } as const;
 
-function MessageBubble({ message }: MessageBubbleProps) {
+function MessageBubble({ message, logTaskId = null, onTaskLogExpand }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isAssistant = message.role === 'assistant';
   // 종류는 서버가 알려준 것만 믿는다. 모르는 값이면 지금까지와 똑같이 그려진다
@@ -1884,7 +2023,10 @@ function MessageBubble({ message }: MessageBubbleProps) {
     기다리는 동안, 그리고 끝내 못 받았을 때. 한 번만 만들어야 셋이 어긋나지 않는다.
   */
   const plainText = (
-    <p className="whitespace-pre-wrap">{linkifyMessageContent(message.content, linkClassName)}</p>
+    // 대화 본문은 사용자가 쓴 말과 그것을 옮긴 답변이다. 안의 링크 글자·주소를 GA 로 보내지 않는다
+    <p data-ga-ignore className="whitespace-pre-wrap">
+      {linkifyMessageContent(message.content, linkClassName)}
+    </p>
   );
 
   return (
@@ -1924,6 +2066,9 @@ function MessageBubble({ message }: MessageBubbleProps) {
         ) : (
           plainText
         )}
+        {isAssistant && logTaskId ? (
+          <AgentTaskLogHistory taskId={logTaskId} onExpand={onTaskLogExpand} />
+        ) : null}
       </div>
     </div>
   );

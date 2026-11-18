@@ -23,11 +23,18 @@ import {
 } from '@/api/projects';
 import {
   postProjectPreviewSession,
+  useClosePreviewMutation,
   usePreviewAccessQuery,
   useProjectPreviewQuery,
 } from '@/api/preview';
 import { refreshUserInfoInBackground } from '@/api/user';
-import { composeApiErrorMessage, dispatchApiErrorAction } from '@/lib/apiErrorGuide';
+import {
+  composeApiErrorMessage,
+  dispatchApiErrorAction,
+  findApiErrorGuide,
+} from '@/lib/apiErrorGuide';
+import { derivePreviewCloseState } from '@/lib/previewClose';
+import { agentReturnPath } from '@/lib/setupReturn';
 import {
   postProjectRepositoryReqSchema,
   type GetProjectDetailResType,
@@ -47,12 +54,13 @@ import {
 } from '@/components/layout/project/agentPreview.utils';
 import AgentChatListPanel from '@/components/layout/project/AgentChatListPanel';
 import AgentConversationPanel from '@/components/layout/project/AgentConversationPanel';
-import { postAgentTaskInput } from '@/api/agent';
+import { postAgentTaskInput, usePreviewOwnerTaskQuery } from '@/api/agent';
 import AgentSitePreviewPanel from '@/components/layout/project/AgentSitePreviewPanel';
 import CloudConnectGuidePanel from '@/components/layout/project/CloudConnectGuidePanel';
 import GithubRepositoryPicker from '@/components/layout/project/GithubRepositoryPicker';
 import ProjectCodeExplorerPanel from '@/components/layout/project/ProjectCodeExplorerPanel';
 import { useHorizontalPanelResize } from '@/hooks/useHorizontalPanelResize';
+import { useLeaveForSetup } from '@/hooks/useLeaveForSetup';
 import { cn } from '@/lib/utils';
 
 /** 태스크 종료 후 배포 완료를 지켜보는 시간 */
@@ -73,13 +81,17 @@ type MobilePane = 'chat' | 'preview';
 type ProjectAgentPageProps = {
   projectId: number;
   project: GetProjectDetailResType;
+  /** 설정에 다녀오기 전에 보던 대화. 새 대화였으면 'new' */
+  returnedConversation?: number | 'new';
 };
 
-function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
+function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectAgentPageProps) {
   const [homePrompt] = useState(() => consumePendingHomeAgentPrompt());
   const [sidebarTab, setSidebarTab] = useState<AgentSidebarTab>('conversation');
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
-  const [isNewConversation, setIsNewConversation] = useState(() => homePrompt !== null);
+  const [isNewConversation, setIsNewConversation] = useState(
+    () => homePrompt !== null || returnedConversation === 'new',
+  );
   const [deletingConversationId, setDeletingConversationId] = useState<number | null>(null);
   const [connectedRepo, setConnectedRepo] = useState<GithubRepository | null>(null);
   const [hasDisconnectedRepository, setHasDisconnectedRepository] = useState(false);
@@ -211,9 +223,26 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
     [conversations],
   );
 
+  /*
+    설정에 다녀오기 전에 보던 대화. 목록에 있을 때만 쓴다 — 그사이 지워졌으면 예전처럼
+    최근 대화를 연다. 사용자가 다른 대화를 고르면 그쪽이 앞선다.
+  */
+  const returnedConversationId =
+    typeof returnedConversation === 'number' &&
+    activeConversations.some((conversation) => conversation.conversationId === returnedConversation)
+      ? returnedConversation
+      : null;
+
+  // 어느 대화를 열지 목록이 와야 정해진다. 그 전에 뜨는 패널은 잠깐 머물다 바뀐다
+  const isResolvingConversation =
+    !isNewConversation && activeConversationId == null && isConversationsLoading;
+
   const resolvedConversationId = isNewConversation
     ? activeConversationId
-    : (activeConversationId ?? activeConversations[0]?.conversationId ?? null);
+    : (activeConversationId ??
+      returnedConversationId ??
+      activeConversations[0]?.conversationId ??
+      null);
 
   const {
     data: projectPreview,
@@ -270,6 +299,29 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
   );
 
   /*
+    닫아도 되는지는 이 프리뷰를 띄운 작업의 상태로 가른다(#184).
+
+    이 자리의 세션은 사용자가 띄운 프로젝트 프리뷰일 수도, 에이전트 작업이 띄운 것일 수도 있다
+    (서버가 둘 중 가장 최근 것을 준다). 작업이 띄운 것이면 그 컨테이너에 승인을 기다리는
+    작업물이 있을 수 있어서, 닫는 API 가 상태를 보지 않는 대신 여기서 본다.
+  */
+  const previewTaskId = activePreviewSessionId ? projectPreview?.taskId?.trim() || null : null;
+  const { data: previewOwnerTask } = usePreviewOwnerTaskQuery(previewTaskId);
+  const previewCloseState = derivePreviewCloseState({
+    isAgentTaskActive,
+    previewTaskId,
+    previewTaskStatus: previewOwnerTask?.status,
+  });
+  const closePreviewMutation = useClosePreviewMutation('project-agent-page', projectId);
+  /*
+    상한에 걸리면 설정 > 프리뷰로 보낸다(#184). 하나를 닫으면 이 대화로 돌아온다 — 적던 말도
+    맡겨 두고 간다(대화 패널의 오류 안내와 같은 길).
+  */
+  const leaveForSetup = useLeaveForSetup(
+    agentReturnPath(projectId, resolvedConversationId, isNewConversation),
+  );
+
+  /*
     "연결했어요" 를 누르면 서버에 다시 확인시킨다.
 
     보내는 값은 쓰이지 않는다 — 재시도 신호일 뿐이다. 연결이 아직이면 서버가 같은
@@ -313,7 +365,31 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
     setRightPanelView('preview');
     setPreviewFrameKey((key) => key + 1);
     setDidReattachPreview(false);
+    // 앞서 닫다 실패한 문장이 새 프리뷰 위에 남지 않게 한다
+    closePreviewMutation.reset();
     provisionPreviewMutation.mutate({ force: false });
+  };
+
+  /*
+    실패 화면이 띄우기 오류를 보여 줄 때만 그 다음 행동을 단다. 서버가 적은 실패 이유
+    (projectPreview.failureReason)가 앞서면 그 문장이 보이므로 달지 않는다.
+  */
+  const provisionNavigation = projectPreview?.failureReason?.trim()
+    ? null
+    : findApiErrorGuide(provisionPreviewMutation.error)?.action;
+  const previewFailureAction =
+    provisionNavigation?.kind === 'navigate'
+      ? {
+          label: provisionNavigation.label,
+          onClick: () =>
+            leaveForSetup({ to: provisionNavigation.to, search: provisionNavigation.search }),
+        }
+      : null;
+
+  const handleClosePreview = () => {
+    if (!activePreviewSessionId) return;
+    setDidReattachPreview(false);
+    closePreviewMutation.mutate(activePreviewSessionId);
   };
 
   /*
@@ -329,6 +405,7 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
   const handleForceRebuildPreview = () => {
     setPreviewFrameKey((key) => key + 1);
     setDidReattachPreview(false);
+    closePreviewMutation.reset();
     provisionPreviewMutation.mutate({ force: true });
   };
 
@@ -509,6 +586,7 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
             onConversationActivity={handleConversationActivity}
             onCloudConnectRequired={setCloudConnectRequest}
             restoreToken={conversationRestoreToken}
+            canRestoreDraft={!isResolvingConversation}
             onAgentTaskActiveChange={handleAgentTaskActiveChange}
             isDeployInFlight={isDeployInFlight}
           />
@@ -654,6 +732,7 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
           <CloudConnectGuidePanel
             question={cloudConnectRequest.question}
             projectId={projectId}
+            returnPath={agentReturnPath(projectId, resolvedConversationId, isNewConversation)}
             isRetrying={retryCloudConnectMutation.isPending}
             onRetry={() => retryCloudConnectMutation.mutate(cloudConnectRequest.taskId)}
             onClose={() => setCloudConnectRequest(null)}
@@ -668,6 +747,21 @@ function ProjectAgentPage({ projectId, project }: ProjectAgentPageProps) {
             previewUrl={previewUrl}
             didReattach={didReattachPreview}
             onForceRebuild={handleForceRebuildPreview}
+            closeState={previewCloseState}
+            isClosingPreview={closePreviewMutation.isPending}
+            closeError={
+              closePreviewMutation.error ? composeApiErrorMessage(closePreviewMutation.error) : ''
+            }
+            rebuildError={
+              // 버리고 새로 빌드가 409(작업이 쓰는 중)로 거절되면 프리뷰는 그대로 떠 있다
+              previewUrl &&
+              provisionPreviewMutation.variables?.force === true &&
+              provisionPreviewMutation.error
+                ? composeApiErrorMessage(provisionPreviewMutation.error)
+                : ''
+            }
+            failureAction={previewFailureAction}
+            onClosePreview={handleClosePreview}
             frameKey={previewFrameKey}
             isLoading={(isPreviewLoading || isPreviewAccessLoading) && !previewUrl}
             onLoadPreview={handleLoadPreview}

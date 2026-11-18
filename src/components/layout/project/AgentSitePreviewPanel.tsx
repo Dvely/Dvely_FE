@@ -1,6 +1,12 @@
-import { ExternalLink, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import { ExternalLink, RotateCcw, X } from 'lucide-react';
 import { extractApiErrorMessage } from '@/utils/response';
 import type { AgentPreviewPhase } from '@/components/layout/project/agentPreview.utils';
+import {
+  PREVIEW_CLOSE_CONSEQUENCE,
+  PREVIEW_CLOSE_LABEL,
+  type PreviewCloseState,
+} from '@/lib/previewClose';
 
 type AgentSitePreviewPanelProps = {
   phase: AgentPreviewPhase;
@@ -14,6 +20,20 @@ type AgentSitePreviewPanelProps = {
   onLoadPreview: () => void;
   /** 떠 있던 컨테이너를 버리고 처음부터 다시 짓는다. 멀쩡한 프리뷰도 죽는다 */
   onForceRebuild: () => void;
+  /** 지금 닫아도 되는지. 잠겼으면 그 이유를 버튼 옆에 보여준다(`derivePreviewCloseState`) */
+  closeState: PreviewCloseState;
+  isClosingPreview: boolean;
+  /** 닫기가 실패했을 때 보여줄 문장. 없으면 빈 문자열 */
+  closeError: string;
+  /**
+   * 프리뷰가 떠 있는 채로 다시 띄우기·버리고 새로 빌드가 실패했을 때의 문장. 없으면 빈 문자열.
+   * 떠 있는 동안에는 아래 실패 화면(failureReason)이 그려지지 않아, 여기 따로 보여 준다
+   */
+  rebuildError?: string;
+  /** 실패 화면에서 다음 행동으로 보낼 곳(상한 → 설정 > 프리뷰). 없으면 버튼을 그리지 않는다 */
+  failureAction?: { label: string; onClick: () => void } | null;
+  /** 컨테이너를 끈다. 되돌릴 수 없으므로 확인을 받은 뒤에만 부른다 */
+  onClosePreview: () => void;
 };
 
 function PreviewSkeleton() {
@@ -40,7 +60,21 @@ function AgentSitePreviewPanel({
   failureReason,
   onLoadPreview,
   onForceRebuild,
+  closeState,
+  isClosingPreview,
+  closeError,
+  rebuildError = '',
+  failureAction = null,
+  onClosePreview,
 }: AgentSitePreviewPanelProps) {
+  /*
+    닫기 확인을 연 프리뷰 주소. 주소가 바뀌면(다시 띄움·토큰 회전) 확인이 저절로 걷힌다 —
+    다른 프리뷰를 두고 연 확인이 새 프리뷰 위에 남아 있으면 엉뚱한 것을 닫게 된다.
+  */
+  const [confirmingCloseUrl, setConfirmingCloseUrl] = useState<string | null>(null);
+  const isConfirmingClose = confirmingCloseUrl !== null && confirmingCloseUrl === previewUrl;
+  const closeBlockedReason = closeState.kind === 'blocked' ? closeState.reason : null;
+
   if (isLoading || isProvisioning) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -67,11 +101,21 @@ function AgentSitePreviewPanel({
     */
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-end gap-2 border-b border-[#e2e8f0] bg-white px-4 py-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[#e2e8f0] bg-white px-4 py-2">
+          {/*
+            잠근 이유는 버튼 옆에 그대로 적는다. 이유 없이 잠그면 고장과 구별되지 않는다(#173 과 같은 원칙).
+          */}
+          {closeBlockedReason ? (
+            <p className="mr-auto text-[12px] leading-relaxed text-[#64748b]" role="status">
+              {closeBlockedReason}
+            </p>
+          ) : null}
           <button
             type="button"
             onClick={onLoadPreview}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc]"
+            // 닫는 동안 다시 띄우면 닫히는 세션에 도로 붙거나 새로 띄우는 것과 엇갈린다
+            disabled={isClosingPreview}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RotateCcw className="size-3.5" />
             다시 띄우기
@@ -80,11 +124,72 @@ function AgentSitePreviewPanel({
             href={previewUrl}
             target="_blank"
             rel="noopener noreferrer"
+            /*
+              프리뷰 주소에는 열람 토큰이 실린다. 지금은 같은 오리진이라 link_url 로 나가지 않지만,
+              게이트웨이를 다른 호스트로 옮기는 순간 외부 링크가 되어 토큰째 나간다 — 미리 막는다
+            */
+            data-ga-ignore
+            data-ga-label="프리뷰 새 탭에서 보기"
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc]"
           >
             <ExternalLink className="size-3.5" />새 탭에서 보기
           </a>
+          <button
+            type="button"
+            onClick={() => setConfirmingCloseUrl(previewUrl)}
+            disabled={closeBlockedReason !== null || isClosingPreview || isConfirmingClose}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#b91c1c] transition hover:bg-[#fef2f2] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <X className="size-3.5" />
+            {isClosingPreview ? '닫는 중' : PREVIEW_CLOSE_LABEL}
+          </button>
         </div>
+        {/*
+          닫기 전에 무엇을 잃는지 말한다(#184).
+
+          되돌릴 수 없다. 컨테이너가 꺼지면 새 탭으로 열어 둔 주소까지 죽고, 다시 보려면 처음부터
+          빌드해야 한다(수십 초에서 수 분). 작업이 띄운 프리뷰면 잃는 것이 더 있을 수 있어
+          `closeState.warning` 을 덧붙인다.
+        */}
+        {isConfirmingClose ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#fecaca] bg-[#fef2f2] px-4 py-2">
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-[12px] leading-relaxed text-[#991b1b]">
+                {PREVIEW_CLOSE_CONSEQUENCE}
+              </p>
+              {closeState.kind === 'allowed' && closeState.warning ? (
+                <p className="text-[12px] leading-relaxed text-[#991b1b]">{closeState.warning}</p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmingCloseUrl(null)}
+                className="cursor-pointer rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#64748b] transition hover:bg-[#f8fafc]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmingCloseUrl(null);
+                  onClosePreview();
+                }}
+                className="cursor-pointer rounded-lg bg-[#b91c1c] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#991b1b]"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {closeError || rebuildError ? (
+          <p
+            className="border-b border-[#fecaca] bg-[#fef2f2] px-4 py-2 text-[12px] leading-relaxed whitespace-pre-line text-[#991b1b]"
+            role="alert"
+          >
+            {closeError || rebuildError}
+          </p>
+        ) : null}
         {/*
           다시 붙기만 하고 끝났을 때의 안내다.
 
@@ -104,11 +209,17 @@ function AgentSitePreviewPanel({
               이미 떠 있는 컨테이너에 다시 연결했습니다 — 새로 빌드하지 않았습니다. 저장소를 막
               연결했거나 그 뒤로 코드가 바뀌었다면 아직 옛 화면입니다.
             </p>
+            {/*
+              버리는 것도 닫는 것이다 — 서버는 이 프로젝트에 떠 있는 것을 모두 닫고 새로 짓는다.
+              닫기가 잠긴 이유(작업이 쓰는 중)가 그대로 이 버튼에도 해당한다. 잠근 이유는 위
+              도구줄에 이미 적혀 있다
+            */}
             <button
               type="button"
               onClick={onForceRebuild}
+              disabled={closeBlockedReason !== null || isClosingPreview}
               title="떠 있는 컨테이너를 버리고 preview 브랜치를 처음부터 다시 빌드합니다"
-              className="shrink-0 cursor-pointer rounded-lg border border-[#f59e0b] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#92400e] transition hover:bg-[#fffbeb]"
+              className="shrink-0 cursor-pointer rounded-lg border border-[#f59e0b] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#92400e] transition hover:bg-[#fffbeb] disabled:cursor-not-allowed disabled:opacity-50"
             >
               버리고 새로 빌드
             </button>
@@ -143,7 +254,7 @@ function AgentSitePreviewPanel({
   return (
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="max-w-md text-center">
-        <p className="text-[15px] font-semibold leading-relaxed text-[#334155]">
+        <p className="text-[15px] font-semibold leading-relaxed whitespace-pre-line text-[#334155]">
           {trimmedFailure ? trimmedFailure : '아직 띄워 둔 프리뷰가 없습니다.'}
         </p>
         {trimmedFailure ? null : (
@@ -151,13 +262,24 @@ function AgentSitePreviewPanel({
             미리보기 불러오기를 누르면 preview 브랜치를 컨테이너로 띄웁니다.
           </p>
         )}
-        <button
-          type="button"
-          onClick={onLoadPreview}
-          className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-[#0f172a] px-4 text-[13px] font-semibold text-white"
-        >
-          미리보기 불러오기
-        </button>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {trimmedFailure && failureAction ? (
+            <button
+              type="button"
+              onClick={failureAction.onClick}
+              className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-[#e2e8f0] bg-white px-4 text-[13px] font-semibold text-[#334155] transition hover:bg-[#f8fafc]"
+            >
+              {failureAction.label}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onLoadPreview}
+            className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-[#0f172a] px-4 text-[13px] font-semibold text-white"
+          >
+            미리보기 불러오기
+          </button>
+        </div>
       </div>
     </div>
   );

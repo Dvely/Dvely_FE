@@ -4,8 +4,10 @@ import { Link } from '@tanstack/react-router';
 import { useProjectDomainListQuery } from '@/api/domains';
 import { postProjectServer, postServerTerminate, useProjectServerListQuery } from '@/api/servers';
 import { getProjectInfrastructureSettings } from '@/api/projects';
+import { useCurrentPath } from '@/hooks/useLeaveForSetup';
 import ServerLogViewer from '@/components/layout/project/ServerLogViewer';
 import { describeProvisionFailure } from '@/lib/provisionFailure';
+import { formatActivityTime } from '@/lib/projectActivity';
 import { toSafeHttpUrl } from '@/lib/safeUrl';
 import { extractApiErrorMessage } from '@/utils/response';
 import type { BundledDbEngine, ServerDeployMode, ServerLogSource } from '@/types/server.type';
@@ -109,6 +111,8 @@ const HEALTH_HINT: Partial<Record<HealthState, string>> = {
 };
 
 function ProjectServerSection({ projectId }: { projectId: number }) {
+  // 처음 쓰는 사람용 안내를 다 읽고 연결까지 마치면 이 자리로 돌아온다
+  const currentPath = useCurrentPath();
   const [instanceType, setInstanceType] = useState(INSTANCE_TYPE_OPTIONS[0].value);
   const [deployMode, setDeployMode] = useState<ServerDeployMode>('NATIVE');
   const [bundledDb, setBundledDb] = useState<BundledDbEngine | typeof BUNDLED_DB_NONE>(
@@ -280,6 +284,7 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
           먼저 연결해 주세요.{' '}
           <Link
             to="/onboarding/cloud"
+            search={{ returnTo: currentPath }}
             className="font-semibold underline underline-offset-2 hover:text-[#92400e]"
           >
             AWS가 처음이신가요?
@@ -387,7 +392,7 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
                       <span
                         title={
                           server.lastHealthCheckAt
-                            ? `마지막 확인 ${server.lastHealthCheckAt}`
+                            ? `마지막 확인 ${formatActivityTime(server.lastHealthCheckAt)}`
                             : undefined
                         }
                         className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${HEALTH_BADGE[healthState].className}`}
@@ -413,6 +418,9 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
                       href={safeUrl}
                       target="_blank"
                       rel="noreferrer"
+                      // 사용자 서버 주소(연결한 도메인일 수 있다)가 글자이자 링크다
+                      data-ga-ignore
+                      data-ga-label="서버 주소 열기"
                       className="break-all font-mono text-[12px] text-[#1d4ed8] underline underline-offset-2"
                     >
                       {safeUrl}

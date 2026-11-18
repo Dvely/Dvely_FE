@@ -27,7 +27,8 @@
         "personalization": "パーソナライズ",
         "ai-credentials": "AI API キー",
         "api-tokens": "アクセストークン (MCP)",
-        "my-computer": "My Computer",
+        "previews": "プレビュー",
+        "device-shares": "デバイス画面共有",
         "cloud-browser": "クラウド接続"
       }
     },
@@ -88,7 +89,7 @@
       "items": {
         "gettingStarted": {
           "title": "はじめに",
-          "description": "ホームでプロンプトを入力して最初のプロジェクトを作成しましょう。"
+          "description": "ステップごとの「はじめに」ガイドをホームとサイドバーにもう一度表示します。"
         },
         "projects": {
           "title": "プロジェクト管理",
@@ -97,6 +98,10 @@
         "github": {
           "title": "GitHub連携",
           "description": "GitHub Appの権限を許可するとリポジトリを接続してコードを同期できます。"
+        },
+        "agentConnect": {
+          "title": "ターミナル・コーディングエージェント連携",
+          "description": "Claude Code・Codex から Qeploy を MCP ツールとして使えます。プロジェクト概要またはここでトークンを発行して接続します。"
         },
         "account": {
           "title": "アカウントと設定",
@@ -136,8 +141,8 @@
     },
     "contact": {
       "title": "さらにサポートが必要ですか？",
-      "description": "お問い合わせ窓口は準備中です。正式リリースに合わせて開設予定です。",
-      "action": "お問い合わせ準備中"
+      "description": "ご不明な点や不具合は support@qeploy.com までお知らせください。",
+      "action": "メールで問い合わせる"
     }
   }
 }

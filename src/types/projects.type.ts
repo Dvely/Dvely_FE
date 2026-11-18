@@ -9,6 +9,21 @@ import {
   startModeSchema,
 } from '@/types/common.enum';
 
+/*
+  응답 스키마의 기본값에 대하여 — 이 파일에서 실제로 데인 적이 있다.
+
+  **`.prefault` 는 서버가 그 필드를 반드시 보낸다고 확인했을 때만 쓴다.** 확신이 없으면
+  `.optional()` 이다.
+
+  `.prefault(null)` 은 "응답에 그 필드가 아예 없다" 와 "서버가 null 을 보냈다" 를 **같은
+  값으로 만든다.** 그래서 계약이 어긋나도 파싱은 통과하고 오류도 안 난다 — 화면만 조용히
+  틀린다. 아래 `projectListItemSchema` 의 `templateType`·`startMode` 가 그랬다. 서버 목록
+  응답에 없는 필드였는데 null 로 채워져, **템플릿으로 만든 프로젝트에도 "템플릿 미설정"**
+  이라고 적었다. 되돌릴 수 없는 일("홈에서 템플릿을 골라 주세요")을 시키는 안내였다.
+
+  `.optional()` 이면 없을 때 `undefined` 라, 화면이 "모른다" 를 "없다" 와 갈라 다룰 수 있다.
+*/
+
 /**
  * 프로젝트 목록 항목
  */
@@ -25,10 +40,21 @@ const projectListItemSchema = z.object({
   updatedAt: z.string().prefault(''),
   /** 마지막 수정 시각의 상대 표현 (예: "2시간 전") */
   updatedAtRelativeText: z.string().prefault(''),
-  /** 템플릿 유형. 미설정 시 null */
-  templateType: z.string().nullable().prefault(null),
-  /** 프로젝트 시작 방식. 미설정 시 null */
-  startMode: startModeSchema.nullable().prefault(null),
+  /*
+    아래 둘은 **`.prefault` 를 쓰지 않는다.**
+
+    `.prefault(null)` 은 "서버가 null 을 줬다" 와 "서버가 아예 안 줬다" 를 같은 값으로
+    만든다. 실제로 목록 응답에는 이 두 필드가 없는데(BE `ProjectSummaryResponse` 는 6개
+    필드뿐이다) zod 가 조용히 null 을 채워서, **템플릿으로 만든 프로젝트에도 화면이
+    "템플릿 미설정" 이라고 말했다.** 오류가 없으니 아무도 몰랐다.
+
+    `.optional()` 이면 없을 때 `undefined` 가 되어 셋을 가를 수 있다 —
+    값이 있다 / 서버가 없다고 했다 / **서버가 말해주지 않았다.**
+  */
+  /** 템플릿 유형. 미설정이면 null, 서버가 주지 않으면 undefined */
+  templateType: z.string().nullable().optional(),
+  /** 프로젝트 시작 방식. 미설정이면 null, 서버가 주지 않으면 undefined */
+  startMode: startModeSchema.nullable().optional(),
 });
 
 /**
@@ -340,6 +366,38 @@ const githubRepositorySchema = z.object({
  */
 const getGithubRepositoryListResSchema = z.array(githubRepositorySchema);
 
+/**
+ * 프로젝트 삭제를 막는, 사용자 AWS 계정에 아직 살아 있는 자원 하나(BE #595).
+ *
+ * `type` 은 지금 `SERVER`·`DATABASE`·`DEPLOYMENT` 셋이지만 열린 문자열로 받는다. 닫힌 enum 이면 서버가
+ * 종류를 늘리는 순간 응답 전체가 파싱에 실패해, 막힌 이유를 하나도 보여 주지 못한다.
+ *
+ * 나머지 필드에는 기본값(`.prefault`)을 두지 않는다. 서버(record)는 null 까지 늘 보내므로, 빠졌다면 계약이 어긋난 것이다.
+ */
+const projectDeletionLiveResourceSchema = z.object({
+  /** SERVER(EC2·EIP) | DATABASE(RDS·Docker DB) | DEPLOYMENT(대기·진행 중인 배포) */
+  type: z.string(),
+  /** Qeploy 안의 식별자(서버·DB·배포 이력 번호) */
+  id: z.number(),
+  /** 속한 프로젝트 */
+  projectId: z.number().nullable(),
+  /** 사람이 알아볼 이름(인스턴스 id, `RDS MYSQL` 같은 DB 방식·엔진, 배포 제목). 없으면 null */
+  label: z.string().nullable(),
+  /** Qeploy 가 기록한 상태 */
+  status: z.string(),
+});
+
+/**
+ * GET /projects/{projectId}/deletion 프로젝트 삭제 가능 여부(BE #595).
+ * 삭제 실패(409 `PROJECT_DELETION_BLOCKED`)의 `data` 도 같은 모양이다.
+ */
+const getProjectDeletionCheckResSchema = z.object({
+  /** liveResources 가 비어 있으면 true */
+  deletable: z.boolean(),
+  /** 먼저 정리해야 하는 자원 */
+  liveResources: z.array(projectDeletionLiveResourceSchema),
+});
+
 /** 프로젝트 목록 항목 */
 type ProjectListItem = z.infer<typeof projectListItemSchema>;
 /** GET /projects 프로젝트 목록 조회 응답 */
@@ -348,6 +406,10 @@ type GetProjectListResType = z.infer<typeof getProjectListResSchema>;
 type GetProjectDetailParamsType = z.infer<typeof getProjectDetailParamsSchema>;
 /** GET /projects/{projectId} 프로젝트 상세 조회 응답 */
 type GetProjectDetailResType = z.infer<typeof getProjectDetailResSchema>;
+/** 프로젝트 삭제를 막는 자원 하나 */
+type ProjectDeletionLiveResource = z.infer<typeof projectDeletionLiveResourceSchema>;
+/** GET /projects/{projectId}/deletion 프로젝트 삭제 가능 여부 응답 */
+type GetProjectDeletionCheckResType = z.infer<typeof getProjectDeletionCheckResSchema>;
 /** DELETE /projects/{projectId} 프로젝트 삭제 요청 (path + query) */
 type DeleteProjectParamsType = z.infer<typeof deleteProjectParamsSchema>;
 /** PATCH /projects/{projectId} 프로젝트 수정 요청 */
@@ -391,6 +453,8 @@ export {
   getProjectDetailParamsSchema,
   getProjectDetailResSchema,
   deleteProjectParamsSchema,
+  projectDeletionLiveResourceSchema,
+  getProjectDeletionCheckResSchema,
   patchProjectReqSchema,
   postProjectCreateReqSchema,
   postProjectCreateResSchema,
@@ -415,6 +479,8 @@ export {
   type GetProjectDetailParamsType,
   type GetProjectDetailResType,
   type DeleteProjectParamsType,
+  type ProjectDeletionLiveResource,
+  type GetProjectDeletionCheckResType,
   type PatchProjectReqType,
   type PostProjectCreateReqType,
   type PostProjectCreateResType,

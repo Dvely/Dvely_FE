@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { getProjectInfrastructureSettings } from '@/api/projects';
+import { useCurrentPath } from '@/hooks/useLeaveForSetup';
 import {
   getDeploymentFailureAnalysis,
   getDeploymentLogs,
@@ -11,6 +12,7 @@ import {
   postProjectDeploymentCreate,
   useProjectDeploymentListQuery,
 } from '@/api/deployments';
+import { formatActivityTime } from '@/lib/projectActivity';
 
 type ProjectDeploymentsPageProps = {
   projectId: number;
@@ -77,6 +79,8 @@ function failureReason(item: { errorMessage?: string | null }) {
 }
 
 function ProjectDeploymentsPage({ projectId }: ProjectDeploymentsPageProps) {
+  // 처음 쓰는 사람용 안내를 다 읽고 연결까지 마치면 이 자리로 돌아온다
+  const currentPath = useCurrentPath();
   const [selectedHistoryId, setSelectedHistoryId] = useState<number | null>(null);
   const [versionName, setVersionName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -233,6 +237,7 @@ function ProjectDeploymentsPage({ projectId }: ProjectDeploymentsPageProps) {
             이 방식은 연결된 클라우드 계정이 있어야 합니다. 인프라 탭에서 먼저 연결해 주세요.{' '}
             <Link
               to="/onboarding/cloud"
+              search={{ returnTo: currentPath }}
               className="font-semibold underline underline-offset-2 hover:text-[#92400e]"
             >
               AWS가 처음이신가요?
@@ -287,6 +292,9 @@ function ProjectDeploymentsPage({ projectId }: ProjectDeploymentsPageProps) {
                 <li key={item.historyId} className="rounded-xl border border-[#f1f5f9]">
                   <button
                     type="button"
+                    // 줄 안에 배포 주소와 실패 사유가 글자로 들어간다
+                    data-ga-ignore
+                    data-ga-label="배포 이력 펼치기"
                     onClick={() =>
                       setSelectedHistoryId((current) =>
                         current === item.historyId ? null : item.historyId,
@@ -299,7 +307,7 @@ function ProjectDeploymentsPage({ projectId }: ProjectDeploymentsPageProps) {
                         {item.versionLabel || item.deployTargetType}
                       </p>
                       <p className="mt-1 text-[11px] text-[#94a3b8]">
-                        {describeDeploymentStatus(item)} · {item.triggeredAt}
+                        {describeDeploymentStatus(item)} · {formatActivityTime(item.triggeredAt)}
                       </p>
                       {failureReason(item) ? (
                         <p className="mt-1 text-[11px] leading-relaxed text-[#b91c1c]">

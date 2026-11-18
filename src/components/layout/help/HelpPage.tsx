@@ -7,10 +7,12 @@ import {
   Mail,
   MessageCircle,
   Search,
+  Terminal,
   User,
 } from 'lucide-react';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
+import { mailto } from '@/constants/contact';
 import {
   HELP_FAQ_IDS,
   HELP_QUICK_LINK_IDS,
@@ -18,18 +20,26 @@ import {
   type HelpQuickLinkId,
 } from '@/components/layout/help/helpContent';
 import { Input } from '@/components/ui/input';
+import { setGettingStartedHidden } from '@/lib/gettingStarted';
 import { cn } from '@/lib/utils';
 
 const quickLinkIcons: Record<HelpQuickLinkId, typeof BookOpen> = {
   gettingStarted: BookOpen,
   projects: FolderKanban,
   github: GitBranch,
+  agentConnect: Terminal,
   account: User,
 };
 
 const quickLinkRoutes: Partial<Record<HelpQuickLinkId, string>> = {
   projects: '/project',
+  agentConnect: '/settings',
   account: '/settings',
+};
+
+/** 링크가 특정 절을 열어야 할 때. 터미널 연결은 설정의 액세스 토큰 절로 바로 간다 */
+const quickLinkSearch: Partial<Record<HelpQuickLinkId, { section: string }>> = {
+  agentConnect: { section: 'api-tokens' },
 };
 
 function HelpPage() {
@@ -37,6 +47,7 @@ function HelpPage() {
   const [openFaqId, setOpenFaqId] = useState<HelpFaqId | null>(HELP_FAQ_IDS[0]);
 
   const { t } = useTranslation();
+  const navigate = useNavigate();
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -111,9 +122,27 @@ function HelpPage() {
 
               if (route) {
                 return (
-                  <Link key={id} to={route} className={cardClassName}>
+                  <Link key={id} to={route} search={quickLinkSearch[id]} className={cardClassName}>
                     {content}
                   </Link>
+                );
+              }
+
+              // 숨겨 둔 시작하기 가이드를 다시 켠다. 숨기기를 되돌릴 길이 있어야 마음 놓고 숨긴다
+              if (id === 'gettingStarted') {
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setGettingStartedHidden(false);
+                      void navigate({ to: '/home' });
+                    }}
+                    className={cn(cardClassName, 'cursor-pointer text-left')}
+                  >
+                    {content}
+                    <ChevronRight className="mt-0.5 size-4 shrink-0 text-[#94a3b8]" aria-hidden />
+                  </button>
                 );
               }
 
@@ -183,15 +212,14 @@ function HelpPage() {
                 </p>
               </div>
             </div>
-            {/* 아직 운영하는 문의 주소가 없다. 열리지 않는 메일 창으로 보내지 않는다 */}
-            <span
-              aria-disabled="true"
-              title="문의 채널은 준비 중입니다"
-              className="inline-flex h-10 shrink-0 cursor-default items-center justify-center gap-2 rounded-xl border border-[#e2e8f0] bg-white px-4 text-[13px] font-semibold text-[#94a3b8] select-none"
+            {/* qeploy.com Email Routing 이 운영팀 메일함으로 전달한다(src/constants/contact.ts) */}
+            <a
+              href={mailto('support')}
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-[#e2e8f0] bg-white px-4 text-[13px] font-semibold text-[#334155] transition hover:bg-[#f1f5f9]"
             >
               <Mail className="size-4" strokeWidth={1.75} />
               {t('help.contact.action')}
-            </span>
+            </a>
           </div>
         </section>
       </div>
