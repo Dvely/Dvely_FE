@@ -27,11 +27,14 @@ const QUERY_KEY = 'project-infra-page';
  * "그런 선택지가 없다"가 되고, 비활성으로 두면 "곧 온다"가 된다. 둘은 다른 정보다.
  *
  * 라벨에 과금을 적는다. 이 둘은 사용자의 AWS 계정에 **실제 자원**을 만든다.
+ *
+ * DOCKER 는 "EC2 컨테이너" 라고만 적으면 백엔드 서버의 번들 DB(같은 EC2 안 컨테이너)와
+ * 구별되지 않는다. 이쪽은 DB 만 도는 EC2 를 하나 더 만든다 — 고르기 전에 이름에서 보이게 한다.
  */
 const METHOD_OPTIONS: { value: DatabaseMethod; label: string; enabled: boolean }[] = [
   { value: 'LOCAL', label: '테스트용 (프리뷰와 함께, 무료)', enabled: true },
   { value: 'RDS', label: 'AWS RDS (과금, 승인 필요)', enabled: true },
-  { value: 'DOCKER', label: 'EC2 컨테이너 (과금, 승인 필요)', enabled: true },
+  { value: 'DOCKER', label: 'DB 전용 EC2 (과금, 승인 필요)', enabled: true },
 ];
 
 /**

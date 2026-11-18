@@ -18,7 +18,10 @@ import { stringifyPolicy } from '@/lib/cloudPolicyModules';
 import { extractApiErrorMessage } from '@/utils/response';
 
 /*
-  서버가 실제로 띄우는 것은 **t3.micro** 다(BE ServerProvisioningCommandService 기본값).
+  여기 적는 것은 가장 작은 기본형 **t3.micro** 다. 인프라 설정이 없거나 MICRO 등급이면 서버가
+  이 크기로 띄운다. Dvely/Dvely_springboot#597 이 반영된 서버는 등급을 올리면 서버도 커진다
+  (반영 여부는 src/lib/computeTier.ts 머리 주석). 그 금액은 인프라 탭의 등급 선택지와 예상
+  비용이 말한다.
   서울 리전 온디맨드 $0.013/시간 × 730 = 월 ~$9.5 이고, 여기에 EBS 8GB 가 붙는다.
 
   전에는 서버가 `월 ~$8–19`, 합계가 `월 $12–23` 이었다. 상한이 t3.small 수준이라

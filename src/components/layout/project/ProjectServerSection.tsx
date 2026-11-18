@@ -3,9 +3,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useProjectDomainListQuery } from '@/api/domains';
 import { postProjectServer, postServerTerminate, useProjectServerListQuery } from '@/api/servers';
-import { getProjectInfrastructureSettings } from '@/api/projects';
+import {
+  getProjectInfrastructureConfiguration,
+  getProjectInfrastructureSettings,
+} from '@/api/projects';
 import { useCurrentPath } from '@/hooks/useLeaveForSetup';
 import ServerLogViewer from '@/components/layout/project/ServerLogViewer';
+import {
+  SERVER_INSTANCE_TYPES,
+  SERVER_SIZE_FOLLOW_SETTING,
+  describePendingTier,
+  resolveServerSizing,
+} from '@/lib/computeTier';
 import { describeProvisionFailure } from '@/lib/provisionFailure';
 import { formatActivityTime } from '@/lib/projectActivity';
 import { toSafeHttpUrl } from '@/lib/safeUrl';
@@ -15,15 +24,18 @@ import type { BundledDbEngine, ServerDeployMode, ServerLogSource } from '@/types
 const QUERY_KEY = 'project-infra-page';
 
 /**
- * 인스턴스 티어. 서버는 문자열을 그대로 EC2 에 넘기고 별도 허용목록을 두지 않지만,
- * 화면에서 자유입력을 받으면 오타 하나가 몇 분 뒤 PROVIDER_ERROR 로 돌아온다.
- * 흔한 몇 개만 고르게 하고, 기본은 프리티어 대상인 micro 로 둔다.
+ * 직접 고를 수 있는 EC2 유형. 서버는 문자열을 그대로 EC2 에 넘기고 별도 허용목록을 두지
+ * 않지만, 화면에서 자유입력을 받으면 오타 하나가 몇 분 뒤 PROVIDER_ERROR 로 돌아온다.
+ *
+ * 컴퓨트 등급 표의 네 크기와 같게 둔다. t3.medium 까지만 두었을 때는 LARGE 등급이 정하는
+ * 크기를 여기서 고를 수 없었다.
+ *
+ * 맨 앞에는 "인프라 설정대로" 가 온다(SERVER_SIZE_FOLLOW_SETTING). 기본값이고, 고르면
+ * instanceType 을 보내지 않아 서버가 적용된 등급으로 정한다(#187).
  */
-const INSTANCE_TYPE_OPTIONS = [
-  { value: 't3.micro', label: 't3.micro (프리티어 대상)' },
-  { value: 't3.small', label: 't3.small' },
-  { value: 't3.medium', label: 't3.medium' },
-];
+const INSTANCE_TYPE_LABEL: Record<string, string> = {
+  't3.micro': 't3.micro (프리티어 대상)',
+};
 
 /**
  * 배포 형태.
@@ -113,7 +125,7 @@ const HEALTH_HINT: Partial<Record<HealthState, string>> = {
 function ProjectServerSection({ projectId }: { projectId: number }) {
   // 처음 쓰는 사람용 안내를 다 읽고 연결까지 마치면 이 자리로 돌아온다
   const currentPath = useCurrentPath();
-  const [instanceType, setInstanceType] = useState(INSTANCE_TYPE_OPTIONS[0].value);
+  const [sizeSelection, setSizeSelection] = useState<string>(SERVER_SIZE_FOLLOW_SETTING);
   const [deployMode, setDeployMode] = useState<ServerDeployMode>('NATIVE');
   const [bundledDb, setBundledDb] = useState<BundledDbEngine | typeof BUNDLED_DB_NONE>(
     BUNDLED_DB_NONE,
@@ -140,6 +152,34 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
     infraSettings?.cloudConnectionId != null && infraSettings.status === 'CONNECTED';
 
   /*
+    서버를 몇 크기로 띄울지(#187).
+
+    서버는 instanceType 이 없으면 **적용된** 인프라 설정의 컴퓨트 등급으로 띄우고, 승인 대기
+    중인 변경은 보지 않는다. 인프라 구성 카드와 같은 키라 그쪽에서 저장하면 여기도 다시 읽는다.
+
+    읽기 전이거나 실패하면 등급을 모른다(undefined). 그때는 유형을 지어내지 않는다 —
+    기본값이면 어차피 보내지 않으므로 서버가 정한다.
+  */
+  const { data: configuration } = useQuery({
+    queryKey: ['project-infra-configuration', projectId],
+    queryFn: () => getProjectInfrastructureConfiguration(projectId),
+    enabled: !!projectId,
+    gcTime: 0,
+  });
+  const appliedTier = configuration ? (configuration.settings?.computeTier ?? null) : undefined;
+  const pendingTierNotice = configuration
+    ? describePendingTier({
+        appliedTier: configuration.settings?.computeTier ?? null,
+        pendingTier: configuration.pendingChange?.computeTier ?? null,
+      })
+    : null;
+  const sizing = resolveServerSizing({ appliedTier, selection: sizeSelection });
+  const followSetting = resolveServerSizing({
+    appliedTier,
+    selection: SERVER_SIZE_FOLLOW_SETTING,
+  });
+
+  /*
     이 프로젝트의 EC2 서버에 붙은 도메인. 서버를 끄면 이 주소가 끊긴다.
 
     종료는 EIP 를 반납하는데, 그 주소를 가리키던 DNS 레코드도 함께 정리된다. 그걸 모르고
@@ -164,7 +204,8 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
   const createMutation = useMutation({
     mutationFn: () =>
       postProjectServer(projectId, {
-        instanceType,
+        // 인프라 설정대로면 보내지 않는다 — 서버가 누른 순간의 적용된 등급으로 정한다
+        ...(sizing.requestInstanceType ? { instanceType: sizing.requestInstanceType } : {}),
         deployMode,
         ...(effectiveBundledDb === BUNDLED_DB_NONE ? {} : { bundledDbEngine: effectiveBundledDb }),
       }),
@@ -203,15 +244,20 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
 
       <div className="mt-4 grid max-w-2xl gap-3 sm:grid-cols-3">
         <label className="flex flex-col gap-1">
-          <span className="text-[12px] font-medium text-[#475569]">인스턴스 티어</span>
+          <span className="text-[12px] font-medium text-[#475569]">인스턴스 유형</span>
           <select
-            value={instanceType}
-            onChange={(event) => setInstanceType(event.target.value)}
+            value={sizeSelection}
+            onChange={(event) => setSizeSelection(event.target.value)}
             className="h-9 rounded-lg border border-[#e2e8f0] px-2.5 text-[13px]"
           >
-            {INSTANCE_TYPE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
+            <option value={SERVER_SIZE_FOLLOW_SETTING}>
+              {followSetting.settingInstanceType
+                ? `설정대로 · ${followSetting.settingInstanceType} (${followSetting.sourceLabel})`
+                : '인프라 설정대로'}
+            </option>
+            {SERVER_INSTANCE_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {INSTANCE_TYPE_LABEL[type] ?? type}
               </option>
             ))}
           </select>
@@ -249,6 +295,30 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
         </label>
       </div>
 
+      {/*
+        두 자리(인프라 구성의 등급, 이 칸)가 같은 값을 말하게 한다. 설정대로면 어떤 등급에서
+        왔는지, 직접 골랐으면 설정과 다르다는 것을 적는다 — 말하지 않으면 사용자는 설정한
+        등급으로 떴다고 여기고, 비용 추정과 실제 청구가 왜 다른지 모른다.
+      */}
+      {sizeSelection === SERVER_SIZE_FOLLOW_SETTING ? (
+        appliedTier === undefined ? null : (
+          <p className="mt-3 text-[12px] leading-relaxed text-[#64748b]">
+            {appliedTier
+              ? `인프라 구성의 컴퓨트 등급(${appliedTier})대로 ${followSetting.settingInstanceType} 인스턴스로 뜹니다. 등급은 아래 인프라 구성에서 바꿉니다.`
+              : `인프라 구성이 아직 없어 기본값인 ${followSetting.settingInstanceType} 인스턴스로 뜹니다. 아래 인프라 구성에서 등급을 정하면 그 크기로 뜹니다.`}
+          </p>
+        )
+      ) : sizing.differsFromSetting ? (
+        <p className="mt-3 text-[12px] leading-relaxed text-[#b45309]">
+          {`설정과 다르게 만듭니다 — ${followSetting.sourceLabel}(${sizing.settingInstanceType}) 대신 ${sizing.instanceType} 인스턴스로 뜹니다.${
+            appliedTier ? ' 비용 추정은 설정 기준이라 이 서버의 실제 청구와 다릅니다.' : ''
+          }`}
+        </p>
+      ) : null}
+      {sizeSelection === SERVER_SIZE_FOLLOW_SETTING && pendingTierNotice ? (
+        <p className="mt-2 text-[12px] leading-relaxed text-[#b45309]">{pendingTierNotice}</p>
+      ) : null}
+
       {deployMode === 'DOCKER' ? (
         <p className="mt-3 text-[12px] leading-relaxed text-[#64748b]">
           저장소 루트에 <code className="font-mono text-[11px]">Dockerfile</code> 이 있어야 합니다.
@@ -264,14 +334,15 @@ function ProjectServerSection({ projectId }: { projectId: number }) {
       {effectiveBundledDb === BUNDLED_DB_NONE ? null : (
         <p className="mt-2 text-[12px] leading-relaxed text-[#64748b]">
           DB 컨테이너가 <b className="font-semibold text-[#475569]">이 EC2 안에</b> 함께 뜹니다 —
-          인스턴스는 하나이고 과금도 하나입니다. 아래 데이터베이스 섹션의{' '}
-          <b className="font-semibold text-[#475569]">EC2 컨테이너</b>는 이것과 다릅니다. 그쪽은
-          앱과 떨어진 <b className="font-semibold text-[#475569]">DB 전용 EC2 를 하나 더</b>{' '}
-          만들어서, 인스턴스가 둘이 되고 서버를 끈 뒤에도 데이터가 남습니다.
+          인스턴스는 하나이고 과금도 하나입니다. 위 데이터베이스 섹션의{' '}
+          <b className="font-semibold text-[#475569]">DB 전용 EC2</b>는 이것과 다릅니다. 그쪽은 앱과
+          떨어진 EC2 를 <b className="font-semibold text-[#475569]">하나 더</b> 만들어서, 인스턴스가
+          둘이 되고 서버를 끈 뒤에도 데이터가 남습니다.
         </p>
       )}
 
-      {effectiveBundledDb !== BUNDLED_DB_NONE && instanceType === 't3.micro' ? (
+      {/* 실제로 뜰 유형을 본다. 등급이 MICRO 면 설정대로여도 t3.micro 다 */}
+      {effectiveBundledDb !== BUNDLED_DB_NONE && sizing.instanceType === 't3.micro' ? (
         <p className="mt-2 text-[12px] leading-relaxed text-[#b45309]">
           t3.micro 는 메모리가 1GB 라 앱과 DB 를 함께 올리면 빠듯할 수 있습니다. 빌드나 기동이
           메모리 부족으로 죽으면 t3.small 로 올려보세요.

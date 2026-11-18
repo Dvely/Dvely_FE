@@ -36,7 +36,7 @@ describe('postProjectServerReqSchema', () => {
     expect(() => postProjectServerReqSchema.parse({ bundledDbEngine: 'SQLITE' })).toThrow();
   });
 
-  /** 빈 요청은 그대로 유효하다 — 서버가 t3.micro · NATIVE 로 만든다 */
+  /** 빈 요청은 그대로 유효하다 — 서버가 인프라 설정의 등급(없으면 t3.micro) · NATIVE 로 만든다 */
   it('아무것도 고르지 않은 요청을 막지 않는다', () => {
     expect(postProjectServerReqSchema.parse({})).toEqual({});
   });

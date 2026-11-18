@@ -28,7 +28,7 @@ const provisionedServerSchema = z.object({
    * 보이면 어느 쪽을 끄는지 모른 채 종료를 누르게 된다.
    */
   webOnly: z.boolean().nullable().prefault(null),
-  /** 인스턴스 티어. 예: t3.micro */
+  /** EC2 인스턴스 유형. 예: t3.micro */
   instanceType: z.string().nullable().prefault(null),
   /** 퍼블릭 호스트. 인스턴스가 뜨기 전이면 null */
   host: z.string().nullable().prefault(null),
@@ -120,7 +120,12 @@ const serverDeployModeSchema = z.enum(['NATIVE', 'DOCKER']);
 const bundledDbEngineSchema = z.enum(['MYSQL', 'POSTGRESQL']);
 
 /**
- * POST /projects/{projectId}/servers 요청. instanceType 을 비우면 서버가 t3.micro 를 쓴다.
+ * POST /projects/{projectId}/servers 요청.
+ *
+ * instanceType 을 비우면 서버가 프로젝트 인프라 설정의 **적용된** 컴퓨트 등급으로 정하고
+ * (MICRO→t3.micro … LARGE→t3.large), 설정이 없으면 t3.micro 다(Dvely/Dvely_springboot#597,
+ * BE develop 머지 — 운영 반영 여부는 src/lib/computeTier.ts 머리 주석). 서버 생성 화면은
+ * "인프라 설정대로" 일 때 이 필드를 보내지 않는다.
  *
  * 이 스키마는 보내기 전에 `parse` 를 거치므로 **여기 없는 필드는 조용히 떨어진다.**
  * 그래서 계약에 있는 필드를 빠뜨리면 화면이 고른 값이 서버에 닿지 않고, 서버는 기본값으로

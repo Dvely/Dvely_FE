@@ -19,12 +19,43 @@ import CloudConnectSheet from '@/components/layout/project/CloudConnectSheet';
 import ProjectDatabaseSection from '@/components/layout/project/ProjectDatabaseSection';
 import ProjectRuntimeSection from '@/components/layout/project/ProjectRuntimeSection';
 import ProjectServerSection from '@/components/layout/project/ProjectServerSection';
-import type {
-  ComputeTier,
-  DeploymentArchitecture,
-  NetworkAccess,
-  StorageType,
+import {
+  FALLBACK_INSTANCE_TYPE,
+  describeEstimateBasis,
+  describePendingTier,
+  instanceTypeForTier,
+} from '@/lib/computeTier';
+import {
+  computeTierSchema,
+  type ComputeTier,
+  type DeploymentArchitecture,
+  type NetworkAccess,
+  type StorageType,
 } from '@/types/common.enum';
+
+type InfraConfigurationForm = {
+  deploymentArchitecture: DeploymentArchitecture;
+  computeTier: ComputeTier;
+  storageType: StorageType;
+  networkAccess: NetworkAccess;
+};
+
+/** 저장된 구성이 없을 때 칸의 처음 값 */
+const INFRA_FORM_DEFAULTS: InfraConfigurationForm = {
+  deploymentArchitecture: 'SERVERLESS',
+  computeTier: 'SMALL',
+  storageType: 'NONE',
+  networkAccess: 'PUBLIC',
+};
+
+function pickInfraForm(values: InfraConfigurationForm): InfraConfigurationForm {
+  return {
+    deploymentArchitecture: values.deploymentArchitecture,
+    computeTier: values.computeTier,
+    storageType: values.storageType,
+    networkAccess: values.networkAccess,
+  };
+}
 
 /**
  * 에이전트가 어느 단계에서 사용자를 멈춰 세울지. 서버 스키마에 다섯 개가 다 있는데
@@ -48,10 +79,14 @@ function ProjectInfraPage({ projectId }: ProjectInfraPageProps) {
   const currentPath = useCurrentPath();
   const [isConnectSheetOpen, setIsConnectSheetOpen] = useState(false);
   const [budgetAmount, setBudgetAmount] = useState('');
-  const [architecture, setArchitecture] = useState<DeploymentArchitecture>('SERVERLESS');
-  const [computeTier, setComputeTier] = useState<ComputeTier>('SMALL');
-  const [storageType, setStorageType] = useState<StorageType>('NONE');
-  const [networkAccess, setNetworkAccess] = useState<NetworkAccess>('PUBLIC');
+  /*
+    인프라 구성 칸에서 사용자가 바꾼 것만 담는다. 바꾸지 않은 칸은 저장된 값을 보여 준다.
+
+    전에는 네 칸이 저장된 값을 읽지 않고 SERVERLESS·SMALL·NONE·PUBLIC 으로 시작했다.
+    그래서 한 칸만 바꿔 저장해도 **보이지 않던 나머지가 그 기본값으로 덮였다.** 서버 생성이
+    등급을 따르게 된 뒤로는(#187) 그 덮어쓰기가 다음 서버의 크기를 조용히 바꾼다.
+  */
+  const [formDraft, setFormDraft] = useState<Partial<InfraConfigurationForm>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
@@ -82,6 +117,40 @@ function ProjectInfraPage({ projectId }: ProjectInfraPageProps) {
     gcTime: 0,
   });
 
+  /*
+    칸의 처음 값. 승인을 기다리는 변경이 있으면 그것이 사용자가 마지막으로 고른 값이다.
+    적용된 값(settings)과 다를 수 있어서, 무엇이 지금 서버에 쓰이는지는 아래에 따로 적는다.
+  */
+  const savedForm = configuration?.pendingChange ?? configuration?.settings ?? null;
+  const form: InfraConfigurationForm = {
+    ...INFRA_FORM_DEFAULTS,
+    ...(savedForm ? pickInfraForm(savedForm) : {}),
+    ...formDraft,
+  };
+  const updateForm = (patch: Partial<InfraConfigurationForm>) =>
+    setFormDraft((draft) => ({ ...draft, ...patch }));
+
+  /*
+    등급이 실제로 어떤 서버로 뜨는지(#187). 서버(Dvely/Dvely_springboot#597)는 서버 생성에
+    instanceType 이 없으면 **적용된** 등급을 쓰고, 승인 대기 중인 변경은 보지 않는다.
+  */
+  const appliedTier = configuration?.settings?.computeTier ?? null;
+  const pendingTierNotice = configuration
+    ? describePendingTier({
+        appliedTier,
+        pendingTier: configuration.pendingChange?.computeTier ?? null,
+      })
+    : null;
+  const isTierChanged = savedForm != null && form.computeTier !== savedForm.computeTier;
+  const estimateBasis =
+    budget?.costAvailable && budget.estimatedMonthlyCost != null
+      ? describeEstimateBasis({
+          provider: budget.provider,
+          deploymentArchitecture: configuration?.settings?.deploymentArchitecture ?? null,
+          computeTier: appliedTier,
+        })
+      : null;
+
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['project-infra-settings', projectId] });
     void queryClient.invalidateQueries({ queryKey: ['project-infra-configuration', projectId] });
@@ -95,14 +164,12 @@ function ProjectInfraPage({ projectId }: ProjectInfraPageProps) {
     onSuccess: invalidate,
   });
   const saveConfigMutation = useMutation({
-    mutationFn: () =>
-      putProjectInfrastructureConfiguration(projectId, {
-        deploymentArchitecture: architecture,
-        computeTier,
-        storageType,
-        networkAccess,
-      }),
-    onSuccess: invalidate,
+    mutationFn: () => putProjectInfrastructureConfiguration(projectId, form),
+    onSuccess: () => {
+      // 저장한 값이 이제 저장된 값이다. 다시 읽은 구성을 보여 준다
+      setFormDraft({});
+      invalidate();
+    },
   });
   const saveBudgetMutation = useMutation({
     mutationFn: () =>
@@ -222,12 +289,29 @@ function ProjectInfraPage({ projectId }: ProjectInfraPageProps) {
       <section className="rounded-2xl border border-[#e2e8f0] bg-white p-5">
         <h2 className="text-[16px] font-bold text-[#0f172a]">인프라 구성</h2>
         <p className="mt-1 text-[13px] text-[#64748b]">
-          현재 구성: {configuration?.settings?.deploymentArchitecture ?? '미설정'}
+          현재 구성:{' '}
+          {configuration?.settings
+            ? `${configuration.settings.deploymentArchitecture} · ${configuration.settings.computeTier}`
+            : '미설정'}
         </p>
+        {/*
+          컴퓨트 등급은 새 백엔드 서버의 기본 크기다(#187). 서버 섹션의 "설정대로" 와 같은 값을
+          여기서도 말한다 — 두 자리가 서로 다른 말을 하면 사용자는 어느 쪽이 맞는지 모른다.
+        */}
+        <p className="mt-1 text-[12px] leading-relaxed text-[#64748b]">
+          {configuration?.settings
+            ? `새 백엔드 서버는 적용된 등급(${appliedTier})대로 ${instanceTypeForTier(configuration.settings.computeTier)} 인스턴스로 뜹니다.`
+            : `아직 적용된 구성이 없어 새 백엔드 서버는 기본값인 ${FALLBACK_INSTANCE_TYPE} 인스턴스로 뜹니다.`}
+        </p>
+        {pendingTierNotice ? (
+          <p className="mt-1 text-[12px] leading-relaxed text-[#b45309]">{pendingTierNotice}</p>
+        ) : null}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <select
-            value={architecture}
-            onChange={(event) => setArchitecture(event.target.value as DeploymentArchitecture)}
+            value={form.deploymentArchitecture}
+            onChange={(event) =>
+              updateForm({ deploymentArchitecture: event.target.value as DeploymentArchitecture })
+            }
             className="h-9 rounded-lg border border-[#e5e7eb] px-3 text-[13px]"
           >
             <option value="SERVER">SERVER</option>
@@ -235,32 +319,38 @@ function ProjectInfraPage({ projectId }: ProjectInfraPageProps) {
             <option value="SERVERLESS">SERVERLESS</option>
           </select>
           <select
-            value={computeTier}
-            onChange={(event) => setComputeTier(event.target.value as ComputeTier)}
+            value={form.computeTier}
+            onChange={(event) => updateForm({ computeTier: event.target.value as ComputeTier })}
             className="h-9 rounded-lg border border-[#e5e7eb] px-3 text-[13px]"
           >
-            <option value="MICRO">MICRO</option>
-            <option value="SMALL">SMALL</option>
-            <option value="MEDIUM">MEDIUM</option>
-            <option value="LARGE">LARGE</option>
+            {computeTierSchema.options.map((tier) => (
+              <option key={tier} value={tier}>
+                {`${tier} · 서버 ${instanceTypeForTier(tier)}`}
+              </option>
+            ))}
           </select>
           <select
-            value={storageType}
-            onChange={(event) => setStorageType(event.target.value as StorageType)}
+            value={form.storageType}
+            onChange={(event) => updateForm({ storageType: event.target.value as StorageType })}
             className="h-9 rounded-lg border border-[#e5e7eb] px-3 text-[13px]"
           >
             <option value="NONE">NONE</option>
             <option value="OBJECT_STORAGE">OBJECT_STORAGE</option>
           </select>
           <select
-            value={networkAccess}
-            onChange={(event) => setNetworkAccess(event.target.value as NetworkAccess)}
+            value={form.networkAccess}
+            onChange={(event) => updateForm({ networkAccess: event.target.value as NetworkAccess })}
             className="h-9 rounded-lg border border-[#e5e7eb] px-3 text-[13px]"
           >
             <option value="PUBLIC">PUBLIC</option>
             <option value="PRIVATE">PRIVATE</option>
           </select>
         </div>
+        {isTierChanged ? (
+          <p className="mt-2 text-[12px] leading-relaxed text-[#64748b]">
+            {`고른 등급(${form.computeTier})을 저장해 적용되면 새 백엔드 서버가 ${instanceTypeForTier(form.computeTier)} 인스턴스로 뜹니다. 이미 떠 있는 서버의 크기는 바뀌지 않습니다.`}
+          </p>
+        ) : null}
         <button
           type="button"
           disabled={saveConfigMutation.isPending}
@@ -305,6 +395,10 @@ function ProjectInfraPage({ projectId }: ProjectInfraPageProps) {
         <p className="mt-1 text-[13px] text-[#64748b]">
           상태 {budget?.budgetStatus ?? '-'} · 예상 비용 {budget?.estimatedMonthlyCost ?? '-'}
         </p>
+        {/* 추정이 무엇을 기준으로 한 값인지(#187). 서버형이 아니면 실제 EC2 금액과 갈린다 */}
+        {estimateBasis ? (
+          <p className="mt-1 text-[12px] leading-relaxed text-[#64748b]">{estimateBasis}</p>
+        ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
           <input
             value={budgetAmount}
