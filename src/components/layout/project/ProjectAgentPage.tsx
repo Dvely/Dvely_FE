@@ -521,7 +521,7 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
         style={{ '--agent-chat-width': `${chatPanelWidth}px` } as React.CSSProperties}
       >
         <header className="flex items-center justify-between border-b border-[#f1f5f9] px-4 py-3">
-          <h1 className="text-[14px] font-bold text-[#0f172a]">SYS.AI Agent</h1>
+          <h1 className="text-[14px] font-bold text-[#0f172a]">Qeploy 에이전트</h1>
           <button type="button" className="text-[12px] font-medium text-[#7c3aed] hover:underline">
             도움말 보기
           </button>
@@ -677,16 +677,20 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
               </button>
             </div>
             <div className="flex min-w-0 flex-1 items-center rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-3 py-1.5">
+              {/*
+                프리뷰 주소(게이트웨이 경로)는 보이지 않는다. 열람 토큰이 실려 있어 화면 녹화·공유에
+                그대로 찍히고, 사람에게는 뜻이 없다. 새 탭에서 보기·공유가 그 주소를 쓴다
+              */}
               <span className="truncate text-[12px] text-[#64748b]">
                 {connectedRepoLabel
                   ? `/${connectedRepoLabel}`
                   : previewPhase === 'ready'
-                    ? previewUrl
+                    ? `${formatProjectDisplayName(project.name, project.projectId)} 미리보기`
                     : '/'}
               </span>
             </div>
             <span className="hidden shrink-0 rounded-full bg-[#ede9fe] px-2 py-0.5 text-[10px] font-semibold text-[#7c3aed] sm:inline">
-              preview branch
+              프리뷰 브랜치
             </span>
           </div>
 
@@ -708,7 +712,7 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
               className="inline-flex h-8 cursor-default items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-2.5 text-[12px] font-semibold text-[#cbd5e1] sm:px-3"
             >
               <Share2 className="size-3.5" />
-              <span className="hidden sm:inline">Share</span>
+              <span className="hidden sm:inline">공유</span>
             </button>
             <button
               type="button"
