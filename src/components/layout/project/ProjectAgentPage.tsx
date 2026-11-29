@@ -56,6 +56,7 @@ import AgentChatListPanel from '@/components/layout/project/AgentChatListPanel';
 import AgentConversationPanel from '@/components/layout/project/AgentConversationPanel';
 import { postAgentTaskInput, usePreviewOwnerTaskQuery } from '@/api/agent';
 import AgentSitePreviewPanel from '@/components/layout/project/AgentSitePreviewPanel';
+import { usePreviewCompare } from '@/components/layout/project/usePreviewCompare';
 import type { PreviewPinMark } from '@/lib/previewPin';
 import CloudConnectGuidePanel from '@/components/layout/project/CloudConnectGuidePanel';
 import GithubRepositoryPicker from '@/components/layout/project/GithubRepositoryPicker';
@@ -362,6 +363,12 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
     },
   });
 
+  /*
+    변경 전후 비교. 작업이 끝나면 프리뷰를 새로 읽어 고친 뒤를 찍고, 되돌린 뒤에도 새로 읽어 고치기 전 화면을 띄운다
+  */
+  const reloadPreviewFrame = useCallback(() => setPreviewFrameKey((key) => key + 1), []);
+  const { controller: previewCompare, onCaptureReady } = usePreviewCompare({ reloadPreview: reloadPreviewFrame });
+
   const handleRefreshPreview = () => {
     setRightPanelView('preview');
     setPreviewFrameKey((key) => key + 1);
@@ -602,6 +609,8 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
               setPreviewPins([]);
               setIsPinningPreview(false);
             }}
+            previewCompare={previewCompare}
+            canDecidePreviewCompare={!isRepositoryConnected}
           />
         )}
         <div
@@ -780,6 +789,7 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
             failureAction={previewFailureAction}
             onClosePreview={handleClosePreview}
             frameKey={previewFrameKey}
+            onCaptureReady={onCaptureReady}
             isLoading={(isPreviewLoading || isPreviewAccessLoading) && !previewUrl}
             onLoadPreview={handleLoadPreview}
             failureReason={

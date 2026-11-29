@@ -379,6 +379,17 @@ async function postAgentTaskRetry(taskId: string) {
     .catch(errorResponse());
 }
 
+/**
+ * 프리뷰를 이 작업이 고치기 전으로 되돌린다(변경 전후 비교의 "되돌리기"). 서버가 떠 둔 고치기 전 파일로 되돌리고
+ * 프리뷰를 다시 띄울 때까지 기다린다. 저장소가 없는 프로젝트만 — 409 면 메시지가 이유를 말한다.
+ */
+async function postAgentTaskPreviewRevert(taskId: string) {
+  return Http.instance
+    .post(`${endpoint}/tasks/${encodeURIComponent(taskId)}/preview-revert`)
+    .then(() => undefined)
+    .catch(errorResponse());
+}
+
 /** 에이전트 태스크 상태 조회 Query Hook (진행 중이면 자동 폴링) */
 /**
  * 승인을 기다렸다 도는 작업이 어떻게 끝났는지 지켜본다.
@@ -511,6 +522,7 @@ export {
   openAgentTaskEventStream,
   postAgentTaskInput,
   postAgentTaskRetry,
+  postAgentTaskPreviewRevert,
   useAgentTaskQuery,
   usePreviewOwnerTaskQuery,
   useApprovalTaskWatchQuery,
