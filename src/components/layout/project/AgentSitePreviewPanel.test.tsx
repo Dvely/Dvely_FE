@@ -249,3 +249,69 @@ describe('프리뷰에서 짚기 (#211)', () => {
     }
   });
 });
+
+/*
+  #225. 11/29 시연 녹화에서 고친 뒤 안내 문구가 길어지자 도구줄이 두 줄이 되어 미리보기가 작업 도중 약 40px 내려갔다.
+  happy-dom 은 배치를 계산하지 않으니, 한 줄을 지키는 장치(줄바꿈 금지·정해진 높이·말줄임·줄지 않는 단추)가 있는지 본다.
+*/
+describe('도구줄은 늘 한 줄이다 (#225)', () => {
+  const LONG_REASON =
+    '결정을 기다리는 작업물이 이 컨테이너 안에만 있습니다. 닫으면 승인해도 반영할 수 없으니, 먼저 승인하거나 거절해 주세요.';
+  const toolbar = () => document.querySelector('[data-testid="preview-toolbar"]') as HTMLElement;
+  const classesOf = (el: Element) => el.className.split(/\s+/);
+
+  it('긴 안내는 한 줄로 자르고 전체 문구는 title 로 남긴다', () => {
+    renderReady({ closeState: { kind: 'blocked', reason: LONG_REASON } });
+
+    const notice = toolbar().querySelector('[role="status"]') as HTMLElement;
+    expect(notice.textContent).toBe(LONG_REASON);
+    expect(notice.title).toBe(LONG_REASON);
+    expect(classesOf(notice)).toEqual(expect.arrayContaining(['truncate', 'flex-1']));
+  });
+
+  it('도구줄은 줄바꿈하지 않고, 단추는 줄어들거나 글자가 접히지 않는다', () => {
+    renderReady({
+      closeState: { kind: 'blocked', reason: LONG_REASON },
+      pin: { marks: [], setMarks: vi.fn(), active: false, onActiveChange: vi.fn() },
+    });
+
+    const bar = classesOf(toolbar());
+    expect(bar).not.toContain('flex-wrap');
+    expect(bar).toEqual(expect.arrayContaining(['flex-nowrap', 'h-12', 'shrink-0']));
+    const actions = [...toolbar().querySelectorAll('button, a')];
+    expect(actions.map((el) => el.textContent?.trim())).toEqual(['짚기', '다시 띄우기', '새 탭에서 보기', '프리뷰 닫기']);
+    for (const action of actions) {
+      expect(classesOf(action)).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
+    }
+  });
+
+  it('안내가 생기거나 바뀌어도 도구줄 모양(높이)이 그대로라 미리보기가 움직이지 않는다', () => {
+    const props = {
+      phase: 'ready' as const,
+      previewUrl: 'about:blank',
+      frameKey: 0,
+      isLoading: false,
+      isProvisioning: false,
+      didReattach: false,
+      failureReason: '',
+      onLoadPreview: vi.fn(),
+      onForceRebuild: vi.fn(),
+      isClosingPreview: false,
+      closeError: '',
+      onClosePreview: vi.fn(),
+    };
+    const { rerender } = render(
+      <AgentSitePreviewPanel {...props} closeState={{ kind: 'allowed', warning: null }} />,
+    );
+    const withoutNotice = toolbar().className;
+    const frameParent = document.querySelector('iframe')?.parentElement;
+
+    rerender(<AgentSitePreviewPanel {...props} closeState={{ kind: 'blocked', reason: '먼저 승인해 주세요.' }} />);
+    expect(toolbar().className).toBe(withoutNotice);
+
+    rerender(<AgentSitePreviewPanel {...props} closeState={{ kind: 'blocked', reason: LONG_REASON }} />);
+    expect(toolbar().className).toBe(withoutNotice);
+    // 도구줄과 미리보기 사이에 새 줄이 끼지 않는다 — 미리보기 바로 위는 여전히 도구줄이다
+    expect(frameParent?.previousElementSibling).toBe(toolbar());
+  });
+});
