@@ -308,6 +308,33 @@ describe('승인 카드는 누를 수 없을 때 그렇게 보인다 (#173)', ()
     expect(approveButton().disabled).toBe(true);
     expect(document.body.textContent).toContain('곧 결정할 수 있습니다');
   });
+
+  /*
+    #231. 서버·DB 생성 승인은 백엔드가 작업 없이 만든다(taskId 가 없다). 작업 ID 는 이 창의 메모리에만 있어
+    새로고침한 대화에서는 찾을 곳이 없는데, 예전에는 그때 "작업 ID 를 찾지 못했습니다" 만 띄우고 승인을 보내지
+    않았다. 결정만 보내고, 이어 달릴 작업이 없으니 폴링하지 않는다.
+  */
+  it('작업에 묶이지 않은 승인(서버 생성)은 새로 연 대화에서도 결정을 보내고 작업을 폴링하지 않는다', async () => {
+    approvalFixture = {
+      ...PENDING_APPROVAL,
+      approvalId: 9,
+      taskId: null,
+      type: 'SERVER_PROVISION',
+      conversationId: 231,
+      summary: 'EC2 백엔드 서버 생성',
+    };
+
+    // 이 창에서 한 번도 작업을 돌리지 않은 대화 — 새로고침한 뒤와 같다. 대화 7 은 앞 테스트들이 작업 ID 를
+    // 이 모듈 메모리에 남겨 둔다
+    renderPanel({ conversationId: 231 });
+    await waitFor(() => expect(approveButton().disabled).toBe(false));
+    fireEvent.click(approveButton());
+
+    await waitFor(() => expect(postApprovalApprove).toHaveBeenCalled());
+    expect(postApprovalApprove.mock.calls[0]?.[0]).toBe(9);
+    expect(pollAgentTask).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('작업 ID를 찾지 못했습니다');
+  });
 });
 
 /*
