@@ -47,6 +47,11 @@ const SETTINGS = {
   ],
 };
 
+/** 서버는 `ApiResponse` 봉투(`{status, code, message, data}`)에 담아 준다(ApiResponseAdvice) */
+function ok(data: unknown) {
+  return { status: 200, data: { status: 200, code: 'SUCCESS', message: '요청이 성공했습니다.', data } };
+}
+
 function httpError(status: number, message: string) {
   const error = new AxiosError(message);
   error.response = {
@@ -76,7 +81,7 @@ afterEach(() => {
 
 describe('입력창의 기본 스킬 칩 (#226)', () => {
   it('스킬이 붙는 제공자(Claude Code·Codex)일 때만 보인다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: SETTINGS });
+    httpGet.mockResolvedValue(ok(SETTINGS));
     renderWith(<AgentSkillsChip provider="CLAUDE_CODE" />);
     await waitFor(() => expect(chip().textContent).toMatch(/기본 스킬 켬\s*· 2/));
     cleanup();
@@ -89,7 +94,7 @@ describe('입력창의 기본 스킬 칩 (#226)', () => {
   });
 
   it('누르면 켜고 끄는 스위치·설명·스킬 목록(이름·설명·출처 링크·라이선스)을 보인다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: SETTINGS });
+    httpGet.mockResolvedValue(ok(SETTINGS));
     renderWith(<AgentSkillsChip provider="CODEX" />);
     await waitFor(() => chip());
 
@@ -110,8 +115,8 @@ describe('입력창의 기본 스킬 칩 (#226)', () => {
   });
 
   it('끄면 바로 "끔" 으로 바뀌고 서버에 보낸다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: SETTINGS });
-    httpPut.mockResolvedValue({ status: 200, data: { ...SETTINGS, enabled: false } });
+    httpGet.mockResolvedValue(ok(SETTINGS));
+    httpPut.mockResolvedValue(ok({ ...SETTINGS, enabled: false }));
     renderWith(<AgentSkillsChip provider="CLAUDE_CODE" />);
     await waitFor(() => chip());
     fireEvent.click(chip());
@@ -127,7 +132,7 @@ describe('입력창의 기본 스킬 칩 (#226)', () => {
   });
 
   it('서버가 거절하면 켬으로 되돌리고 그 자리에 말한다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: SETTINGS });
+    httpGet.mockResolvedValue(ok(SETTINGS));
     let rejectPut: (error: unknown) => void = () => {};
     httpPut.mockReturnValue(new Promise((_resolve, reject) => (rejectPut = reject)));
     renderWith(<AgentSkillsChip provider="CLAUDE_CODE" />);
@@ -157,8 +162,8 @@ describe('입력창의 기본 스킬 칩 (#226)', () => {
 
 describe('설정 > AI API 키의 기본 스킬 (#226)', () => {
   it('같은 스위치와 목록을 보이고, 입력창의 칩과 같은 값을 본다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: SETTINGS });
-    httpPut.mockResolvedValue({ status: 200, data: { ...SETTINGS, enabled: false } });
+    httpGet.mockResolvedValue(ok(SETTINGS));
+    httpPut.mockResolvedValue(ok({ ...SETTINGS, enabled: false }));
     renderWith(
       <>
         <AgentSkillsChip provider="CLAUDE_CODE" />

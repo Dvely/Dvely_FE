@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Http from '@/utils/httpClients';
 import { errorResponse, succesResponse, unwrapApiData } from '@/utils/response';
+import type { ApiResponse } from '@/types/response.type';
 import {
   agentSkillSettingsSchema,
   putAgentSkillSettingsReqSchema,
@@ -18,14 +19,17 @@ const endpoint = '/agent/skills';
 const AGENT_SKILL_SETTINGS_QUERY_KEY = ['agent-skill-settings'] as const;
 
 /**
- * 기본 스킬 설정 조회 API GET.
+ * 기본 스킬 설정 조회 API GET. `GET /agent/ai-providers` 와 같이 `ApiResponse` 봉투로 오고 `data` 를 벗겨 읽는다.
  *
  * 실패하면 화면은 칩과 설정 절을 조용히 감춘다 — 이 엔드포인트가 아직 없는 서버(404)에 붙어도 지금까지와 같다.
  */
 async function getAgentSkillSettings(): Promise<AgentSkillSettings> {
   return Http.instance
-    .get<AgentSkillSettings>(endpoint)
-    .then((response) => agentSkillSettingsSchema.parse(unwrapApiData(succesResponse(response))))
+    .get<ApiResponse<AgentSkillSettings>>(endpoint)
+    .then((response) => {
+      const body = succesResponse<ApiResponse<AgentSkillSettings>>(response);
+      return agentSkillSettingsSchema.parse(unwrapApiData(body));
+    })
     .catch(errorResponse());
 }
 
@@ -33,8 +37,11 @@ async function getAgentSkillSettings(): Promise<AgentSkillSettings> {
 async function putAgentSkillSettings(enabled: boolean): Promise<AgentSkillSettings> {
   const payload = putAgentSkillSettingsReqSchema.parse({ enabled });
   return Http.instance
-    .put<AgentSkillSettings>(endpoint, payload)
-    .then((response) => agentSkillSettingsSchema.parse(unwrapApiData(succesResponse(response))))
+    .put<ApiResponse<AgentSkillSettings>>(endpoint, payload)
+    .then((response) => {
+      const body = succesResponse<ApiResponse<AgentSkillSettings>>(response);
+      return agentSkillSettingsSchema.parse(unwrapApiData(body));
+    })
     .catch(errorResponse());
 }
 

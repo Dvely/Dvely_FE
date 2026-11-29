@@ -21,7 +21,7 @@ const { AGENT_SKILL_SETTINGS_QUERY_KEY, getAgentSkillSettings, useAgentSkillTogg
   await import('@/api/agentSkills');
 
 /*
-  #226. 서버(BE #725)는 `GET /agent/ai-providers` 처럼 봉투 없이 설정을 준다. 켜고 끄기는 누르는 즉시 바뀐 모습으로
+  #226. 서버(BE #725)는 `GET /agent/ai-providers` 처럼 ApiResponse 봉투에 설정을 담아 준다. 켜고 끄기는 누르는 즉시 바뀐 모습으로
   그리고, 서버가 거절하면 누르기 전 값으로 되돌린다.
 */
 
@@ -47,6 +47,11 @@ const SETTINGS = {
   ],
 };
 
+/** 서버는 `ApiResponse` 봉투(`{status, code, message, data}`)에 담아 준다(ApiResponseAdvice) */
+function ok(data: unknown) {
+  return { status: 200, data: { status: 200, code: 'SUCCESS', message: '요청이 성공했습니다.', data } };
+}
+
 function httpError(status: number, message: string) {
   const error = new AxiosError(message);
   error.response = {
@@ -65,15 +70,15 @@ afterEach(() => {
 });
 
 describe('기본 스킬 조회 (#226)', () => {
-  it('봉투 없는 응답을 그대로 읽는다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: SETTINGS });
+  it('ApiResponse 봉투를 벗겨 data 를 읽는다', async () => {
+    httpGet.mockResolvedValue(ok(SETTINGS));
 
     await expect(getAgentSkillSettings()).resolves.toEqual(SETTINGS);
     expect(httpGet).toHaveBeenCalledWith('/agent/skills');
   });
 
   it('enabled 가 없으면 켜짐·꺼짐을 알 수 없어 실패로 본다 — 화면은 감춘다', async () => {
-    httpGet.mockResolvedValue({ status: 200, data: { appliesTo: [], skills: [] } });
+    httpGet.mockResolvedValue(ok({ appliesTo: [], skills: [] }));
 
     await expect(getAgentSkillSettings()).rejects.toBeTruthy();
   });
@@ -110,7 +115,7 @@ describe('기본 스킬 켜고 끄기 (#226)', () => {
     await waitFor(() => expect(enabledNow()).toBe(false));
     expect(httpPut).toHaveBeenCalledWith('/agent/skills', { enabled: false });
 
-    act(() => resolvePut({ status: 200, data: { ...SETTINGS, enabled: false } }));
+    act(() => resolvePut(ok({ ...SETTINGS, enabled: false })));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(enabledNow()).toBe(false);
   });
