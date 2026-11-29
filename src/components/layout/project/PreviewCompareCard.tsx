@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Expand, RotateCcw, X } from 'lucide-react';
-import type { PinBounds, PreviewShot } from '@/lib/previewPin';
+import type { PreviewShot } from '@/lib/previewPin';
 
 /**
  * 변경 전후 비교.
  *
  * 요청을 보내는 순간의 프리뷰(고치기 전)와 작업이 끝나 다시 뜬 프리뷰(고친 뒤)를 겹쳐 두고, 가운데 막대를 끌어
- * 비교한다. 짚었던 자리는 점선으로 그린다 — 짚을 때의 자리라, 고친 뒤 요소가 커졌으면 점선보다 커 보인다(그게
- * 바뀐 만큼이다). 반영할지는 여기서 정한다: 저장소가 없는 프로젝트는 그대로 두기·되돌리기, 저장소가 있으면 아래
- * 결과 승인 카드가 정한다.
+ * 비교한다. 반영할지는 여기서 정한다: 저장소가 없는 프로젝트는 그대로 두기·되돌리기, 저장소가 있으면 아래 결과
+ * 승인 카드가 정한다.
+ *
+ * 짚은 자리는 그리지 않는다(#225). 그림 위에 점선을 얹으면 "고치기 전 화면에 점선이 찍혀 있다" 로 읽혔고, 짚을 때의
+ * 자리라 그 뒤 도구줄 높이가 바뀌면 실제 단추와 어긋났다. 무엇을 짚었는지는 대화의 말풍선이 이미 말한다.
  */
 
 export type PreviewCompareState = 'waiting' | 'ready' | 'reverting' | 'reverted' | 'kept';
@@ -18,8 +20,6 @@ export type PreviewCompare = {
   taskId: string;
   before: PreviewShot;
   after: PreviewShot | null;
-  /** 짚은 자리(화면 비율). 짚지 않고 보낸 요청이면 비어 있다 */
-  pins: PinBounds[];
   state: PreviewCompareState;
   error: string | null;
 };
@@ -41,12 +41,10 @@ const prefersReducedMotion = () =>
 function CompareSlider({
   before,
   after,
-  pins,
   large = false,
 }: {
   before: PreviewShot;
   after: PreviewShot;
-  pins: PinBounds[];
   large?: boolean;
 }) {
   const [position, setPosition] = useState(prefersReducedMotion() ? 50 : 100);
@@ -80,19 +78,6 @@ function CompareSlider({
         style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
         draggable={false}
       />
-      {pins.map((pin, index) => (
-        <span
-          key={index}
-          aria-hidden="true"
-          className="pointer-events-none absolute rounded-sm border-2 border-dashed border-[#7c3aed]"
-          style={{
-            left: `${pin.x * 100}%`,
-            top: `${pin.y * 100}%`,
-            width: `${pin.w * 100}%`,
-            height: `${pin.h * 100}%`,
-          }}
-        />
-      ))}
       <span
         aria-hidden="true"
         className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_0_1px_rgba(15,23,42,0.25)]"
@@ -134,7 +119,7 @@ function CompareSlider({
 
 function PreviewCompareCard({ compare, canDecide, onKeep, onRevert }: PreviewCompareCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const { before, after, pins, state, error } = compare;
+  const { before, after, state, error } = compare;
   const busy = state === 'reverting';
 
   useEffect(() => {
@@ -191,7 +176,7 @@ function PreviewCompareCard({ compare, canDecide, onKeep, onRevert }: PreviewCom
         ) : null}
       </header>
       {after ? (
-        <CompareSlider before={before} after={after} pins={pins} />
+        <CompareSlider before={before} after={after} />
       ) : (
         <div className="relative overflow-hidden rounded-lg border border-[#e2e8f0]">
           <img src={before.image} alt="고치기 전 화면" className="w-full opacity-60" draggable={false} />
@@ -228,7 +213,7 @@ function PreviewCompareCard({ compare, canDecide, onKeep, onRevert }: PreviewCom
                   </button>
                 </div>
                 <div className="min-h-0 overflow-auto">
-                  <CompareSlider before={before} after={after} pins={pins} large />
+                  <CompareSlider before={before} after={after} large />
                 </div>
                 <div>{decision}</div>
               </div>

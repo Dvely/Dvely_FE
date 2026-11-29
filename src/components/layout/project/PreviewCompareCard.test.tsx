@@ -14,7 +14,6 @@ function compare(patch: Partial<PreviewCompare> = {}): PreviewCompare {
     taskId: 'task-1',
     before: BEFORE,
     after: AFTER,
-    pins: [{ x: 0.5, y: 0.6, w: 0.1, h: 0.05 }],
     state: 'ready',
     error: null,
     ...patch,
@@ -78,6 +77,14 @@ describe('PreviewCompareCard', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('짚은 자리 점선을 그림 위에 그리지 않는다 (#225)', () => {
+    render(<PreviewCompareCard compare={compare()} canDecide onKeep={vi.fn()} onRevert={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /크게 보기/ }));
+
+    // 카드와 크게 보기 어디에도 점선 테두리가 없다
+    expect(document.querySelector('.border-dashed')).toBeNull();
   });
 });
 

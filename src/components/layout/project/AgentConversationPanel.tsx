@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, SendHorizontal, X } from 'lucide-react';
-import { circled, markBounds, markLabel, toPinPayload, type PinBounds, type PreviewPinMark } from '@/lib/previewPin';
+import { circled, markLabel, toPinPayload, type PreviewPinMark } from '@/lib/previewPin';
 import PreviewCompareCard from '@/components/layout/project/PreviewCompareCard';
 import type { PreviewCompareController } from '@/components/layout/project/usePreviewCompare';
 import {
@@ -726,9 +726,6 @@ function AgentConversationPanel({
       }
 
       // 고치기 전 화면. 프리뷰가 떠 있고 브리지가 찍기를 알 때만 — 못 찍으면 비교 없이 보낸다
-      const pinBounds = (previewPins ?? [])
-        .map(markBounds)
-        .filter((bounds): bounds is PinBounds => bounds != null);
       const beforeShot = previewCompare ? await previewCompare.captureBeforeSend() : null;
 
       const createdMessage = await postConversationMessageCreate(targetConversationId, {
@@ -753,7 +750,7 @@ function AgentConversationPanel({
       rememberConversationTaskId(targetConversationId, taskId);
       setRunningTaskId(taskId);
       onConversationActivity?.(targetConversationId);
-      if (beforeShot) previewCompare?.onStarted(taskId, beforeShot, pinBounds);
+      if (beforeShot) previewCompare?.onStarted(taskId, beforeShot);
 
       const sessionMessages = readSessionMessages(targetConversationId);
       const lastUserIndex = [...sessionMessages]
