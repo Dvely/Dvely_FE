@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, CircleAlert } from 'lucide-react';
 import type { AgentTaskEvent } from '@/types/agent.type';
 import {
+  findActivityStyle,
   findAgentTypeIcon,
   findStepProgress,
   formatElapsed,
   groupTimelineEvents,
   isFailureEvent,
   selectVisibleEvents,
+  splitActivityMessage,
 } from '@/components/layout/project/agentTaskEvent.utils';
 import { formatSeoulHourMinute } from '@/lib/seoulTime';
 
@@ -94,7 +96,9 @@ function AgentTaskTimeline({ events, live = true }: AgentTaskTimelineProps) {
   function renderLine(event: AgentTaskEvent) {
     const isLast = event.eventId === lastEvent?.eventId;
     const isFailure = isFailureEvent(event);
-    const AgentIcon = findAgentTypeIcon(event.agentType);
+    const activity = findActivityStyle(event.type);
+    const AgentIcon = activity?.icon ?? findAgentTypeIcon(event.agentType);
+    const parts = splitActivityMessage(event);
 
     return (
       <li
@@ -114,14 +118,33 @@ function AgentTaskTimeline({ events, live = true }: AgentTaskTimelineProps) {
           {isFailure ? (
             <CircleAlert className="size-3.5" />
           ) : AgentIcon ? (
-            <AgentIcon className="size-3.5 text-[#a78bfa]" />
+            <AgentIcon
+              className={`size-3.5 ${activity?.changes ? 'text-[#7c3aed]' : 'text-[#a78bfa]'}`}
+            />
           ) : (
             <span className="size-1 rounded-full bg-[#cbd5e1]" />
           )}
         </span>
         {/* 긴 경로는 서버가 앞을 잘라 보낸다. 줄이 넘치면 마우스를 올려 전체를 본다 */}
         <span className="min-w-0 break-all" title={event.message ?? undefined}>
-          {event.message}
+          {parts ? (
+            <>
+              {parts.label}
+              {parts.target ? (
+                <code
+                  className={`ml-1.5 rounded px-1 py-px font-mono text-[11px] ${
+                    activity?.changes
+                      ? 'bg-[#f5f3ff] text-[#6d28d9]'
+                      : 'bg-[#f1f5f9] text-[#475569]'
+                  }`}
+                >
+                  {parts.target}
+                </code>
+              ) : null}
+            </>
+          ) : (
+            event.message
+          )}
           {/*
             마지막 줄에만 붙는 표시가 "지금 이걸 하고 있다"를 말한다. 몇 분 걸리는
             단계에서 이게 없으면 같은 화면이 멈춘 것과 구분되지 않는다

@@ -43,26 +43,26 @@ describe('AgentTaskTimeline 한 일 묶기', () => {
     );
 
     expect(screen.getByText('코드를 만들고 있습니다')).toBeTruthy();
-    expect(screen.queryByText('파일 고치기 · file-7.css')).toBeNull();
-    expect(screen.getByText('파일 고치기 · file-8.css')).toBeTruthy();
-    expect(screen.getByText('파일 고치기 · file-10.css')).toBeTruthy();
+    expect(screen.queryByTitle('파일 고치기 · file-7.css')).toBeNull();
+    expect(screen.getByTitle('파일 고치기 · file-8.css')).toBeTruthy();
+    expect(screen.getByTitle('파일 고치기 · file-10.css')).toBeTruthy();
     expect(screen.getByText('바뀐 코드로 프리뷰를 띄우고 있습니다')).toBeTruthy();
 
     const toggle = screen.getByRole('button', { name: /앞의 활동 7개 보기/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
 
     fireEvent.click(toggle);
-    expect(screen.getByText('파일 고치기 · file-1.css')).toBeTruthy();
+    expect(screen.getByTitle('파일 고치기 · file-1.css')).toBeTruthy();
     expect(screen.getByRole('button', { name: /앞의 활동 접기/ }).getAttribute('aria-expanded')).toBe('true');
 
     fireEvent.click(screen.getByRole('button', { name: /앞의 활동 접기/ }));
-    expect(screen.queryByText('파일 고치기 · file-1.css')).toBeNull();
+    expect(screen.queryByTitle('파일 고치기 · file-1.css')).toBeNull();
   });
 
   it('네 줄까지는 접지 않는다 — 접는 단추가 한 줄보다 자리를 더 먹는다', () => {
     render(<AgentTaskTimeline events={edits(4)} />);
 
-    expect(screen.getByText('파일 고치기 · file-1.css')).toBeTruthy();
+    expect(screen.getByTitle('파일 고치기 · file-1.css')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /앞의 활동/ })).toBeNull();
   });
 
@@ -73,8 +73,8 @@ describe('AgentTaskTimeline 한 일 묶기', () => {
 
     rerender(<AgentTaskTimeline events={[...first, event('CODING_COMMAND', '명령 실행 · npm run build')]} />);
 
-    expect(screen.getByText('파일 고치기 · file-1.css')).toBeTruthy();
-    expect(screen.getByText('명령 실행 · npm run build')).toBeTruthy();
+    expect(screen.getByTitle('파일 고치기 · file-1.css')).toBeTruthy();
+    expect(screen.getByTitle('명령 실행 · npm run build')).toBeTruthy();
   });
 
   it('모르는 종류와 실패 줄은 묶지 않고 그대로 그린다', () => {
@@ -97,6 +97,43 @@ describe('AgentTaskTimeline 한 일 묶기', () => {
     render(<AgentTaskTimeline events={[event('CODING_EDIT', long)]} live={false} />);
 
     expect(screen.getByTitle(long)).toBeTruthy();
+  });
+});
+
+describe('AgentTaskTimeline 한 일 모양', () => {
+  it('대상은 따로 코드 글꼴로, 바꾼 일은 강조색으로 그린다', () => {
+    render(
+      <AgentTaskTimeline
+        events={[
+          event('CODING_READ', '파일 읽기 · index.html'),
+          event('CODING_EDIT', '파일 고치기 · styles.css'),
+          event('CODING_MESSAGE', '에이전트: 버튼 규칙을 찾아 보겠습니다.'),
+        ]}
+        live={false}
+      />,
+    );
+
+    const read = screen.getByText('index.html');
+    const edit = screen.getByText('styles.css');
+    expect(read.tagName).toBe('CODE');
+    expect(edit.tagName).toBe('CODE');
+    expect(edit.className).toContain('text-[#6d28d9]');
+    expect(read.className).not.toContain('text-[#6d28d9]');
+    // 말풍선 아이콘이 "에이전트" 를 말하므로 앞말은 걷어 낸다. 전체 글은 마우스를 올리면 보인다
+    expect(screen.getByText('버튼 규칙을 찾아 보겠습니다.')).toBeTruthy();
+    expect(screen.getByTitle('에이전트: 버튼 규칙을 찾아 보겠습니다.')).toBeTruthy();
+  });
+
+  it('모르는 종류나 나눌 수 없는 글은 문장 그대로 그린다', () => {
+    render(
+      <AgentTaskTimeline
+        events={[event('CODING_FUTURE', '새 일 · 대상'), event('CODING_EDIT', '구분자 없는 글')]}
+        live={false}
+      />,
+    );
+
+    expect(screen.getByText('새 일 · 대상')).toBeTruthy();
+    expect(screen.getByText('구분자 없는 글')).toBeTruthy();
   });
 });
 

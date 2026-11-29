@@ -1,4 +1,18 @@
-import { Code, Globe, MessageSquare, Rocket, Server, Settings } from 'lucide-react';
+import {
+  Code,
+  Ellipsis,
+  FilePenLine,
+  FileText,
+  FileX,
+  Globe,
+  MessageSquare,
+  MonitorPlay,
+  Rocket,
+  Search,
+  Server,
+  Settings,
+  SquareTerminal,
+} from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { AgentTaskEvent } from '@/types/agent.type';
 
@@ -12,6 +26,10 @@ import type { AgentTaskEvent } from '@/types/agent.type';
  * 예외는 하나, **묶기**다. 코딩 에이전트가 도는 동안 한 일(#600)은 서버가 `CODING_` 으로
  * 시작하는 type 으로 보낸다. 한 실행에 수십 줄이라 그대로 두면 타임라인을 밀어내므로 그
  * 갈래만 이어진 것끼리 묶어 접는다. 묶지 못해도(모르는 type) 줄은 그대로 그려진다.
+ *
+ * 같은 갈래의 **모양**도 예외다. 한 일마다 아이콘을 달리하고 대상(파일·명령)을 따로 보여, 읽는
+ * 중인지 고치는 중인지가 한눈에 보이게 한다. 아는 type 만 그렇게 그리고, 모르는 type 이나 모양이
+ * 다른 글은 지금처럼 문장 한 줄로 떨어진다.
  */
 
 /**
@@ -29,6 +47,43 @@ const AGENT_TYPE_ICON: Record<string, ComponentType<{ className?: string }>> = {
   INFRA_OPERATE: Server,
   RUNTIME_SETUP: Settings,
 };
+
+/** 한 일의 아이콘. 바꾼 일(고치기·지우기)은 강조색으로 그린다 */
+const ACTIVITY_ICON: Record<string, { icon: ComponentType<{ className?: string }>; changes: boolean }> = {
+  CODING_READ: { icon: FileText, changes: false },
+  CODING_EDIT: { icon: FilePenLine, changes: true },
+  CODING_DELETE: { icon: FileX, changes: true },
+  CODING_COMMAND: { icon: SquareTerminal, changes: false },
+  CODING_SEARCH: { icon: Search, changes: false },
+  CODING_MESSAGE: { icon: MessageSquare, changes: false },
+  CODING_MORE: { icon: Ellipsis, changes: false },
+  PREVIEW_STARTING: { icon: MonitorPlay, changes: false },
+};
+
+function findActivityStyle(type: string) {
+  return ACTIVITY_ICON[type] ?? null;
+}
+
+const ACTIVITY_TARGET_SEPARATOR = ' · ';
+const AGENT_SAYS_PREFIX = '에이전트: ';
+
+/**
+ * 한 일의 글을 "무엇을" 과 "어디에" 로 나눈다. 서버는 `파일 고치기 · styles.css` 처럼 보낸다.
+ * 나눌 수 없으면 null — 그 줄은 문장 그대로 그린다. 에이전트의 말은 앞의 "에이전트: " 를
+ * 걷어 낸다(말풍선 아이콘이 그 뜻이다).
+ */
+function splitActivityMessage(
+  event: AgentTaskEvent,
+): { label: string; target: string | null } | null {
+  if (!findActivityStyle(event.type) || !event.message) return null;
+  const message = event.message;
+  if (event.type === 'CODING_MESSAGE' && message.startsWith(AGENT_SAYS_PREFIX)) {
+    return { label: message.slice(AGENT_SAYS_PREFIX.length), target: null };
+  }
+  const at = message.indexOf(ACTIVITY_TARGET_SEPARATOR);
+  if (at <= 0) return null;
+  return { label: message.slice(0, at), target: message.slice(at + ACTIVITY_TARGET_SEPARATOR.length) };
+}
 
 /** 이 이벤트가 실패를 말하는가. type 이 아니라 status 로 본다 */
 function isFailureEvent(event: AgentTaskEvent): boolean {
@@ -103,12 +158,14 @@ function formatElapsed(seconds: number): string {
 }
 
 export {
+  findActivityStyle,
   findAgentTypeIcon,
   findStepProgress,
   formatElapsed,
   groupTimelineEvents,
   isActivityEvent,
   isFailureEvent,
+  splitActivityMessage,
   selectVisibleEvents,
 };
 export type { TimelineItem };
