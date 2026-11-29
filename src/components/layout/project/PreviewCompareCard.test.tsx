@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import PreviewCompareCard, { type PreviewCompare } from '@/components/layout/project/PreviewCompareCard';
+import { parseBridgeMessage } from '@/lib/previewPin';
+
+afterEach(() => cleanup());
+
+const BEFORE = { image: 'data:image/webp;base64,QkVGT1JF', width: 1600, height: 1000 };
+const AFTER = { image: 'data:image/webp;base64,QUZURVI=', width: 1600, height: 1000 };
+
+function compare(patch: Partial<PreviewCompare> = {}): PreviewCompare {
+  return {
+    taskId: 'task-1',
+    before: BEFORE,
+    after: AFTER,
+    pins: [{ x: 0.5, y: 0.6, w: 0.1, h: 0.05 }],
+    state: 'ready',
+    error: null,
+    ...patch,
+  };
+}
+
+describe('PreviewCompareCard', () => {
+  it('고치기 전과 고친 뒤를 겹쳐 보이고, 그대로 두기·되돌리기를 고른다', () => {
+    const onKeep = vi.fn();
+    const onRevert = vi.fn();
+    render(<PreviewCompareCard compare={compare()} canDecide onKeep={onKeep} onRevert={onRevert} />);
+
+    expect(screen.getByAltText('고치기 전 화면').getAttribute('src')).toBe(BEFORE.image);
+    expect(screen.getByAltText('고친 뒤 화면').getAttribute('src')).toBe(AFTER.image);
+    // 막대는 끌 수 있다(키보드·화면 읽기 프로그램으로도)
+    const slider = screen.getByRole('slider', { name: /나누는 위치/ });
+    fireEvent.change(slider, { target: { value: '30' } });
+    expect((screen.getByAltText('고치기 전 화면') as HTMLImageElement).style.clipPath).toBe('inset(0 70% 0 0)');
+
+    fireEvent.click(screen.getByRole('button', { name: '그대로 두기' }));
+    fireEvent.click(screen.getByRole('button', { name: /되돌리기/ }));
+    expect(onKeep).toHaveBeenCalledOnce();
+    expect(onRevert).toHaveBeenCalledOnce();
+  });
+
+  it('고친 화면을 기다리는 동안은 고르지 못한다', () => {
+    render(<PreviewCompareCard compare={compare({ after: null, state: 'waiting' })} canDecide onKeep={vi.fn()} onRevert={vi.fn()} />);
+
+    expect(screen.getByText('고친 화면이 뜨면 여기서 비교해요')).toBeTruthy();
+    // 고를 것이 아직 없으니 버튼을 그리지 않는다(꺼진 버튼이 승인 카드 위에 떠 있으면 무엇을 고르라는지 헷갈린다)
+    expect(screen.queryByRole('button', { name: '그대로 두기' })).toBeNull();
+    expect(screen.queryByRole('slider')).toBeNull();
+  });
+
+  it('저장소가 있으면 결과 승인으로 안내하고, 되돌린 뒤·실패는 그대로 말한다', () => {
+    const { rerender } = render(
+      <PreviewCompareCard compare={compare()} canDecide={false} onKeep={vi.fn()} onRevert={vi.fn()} />,
+    );
+    expect(screen.getByText('반영할지는 아래 결과 승인에서 정해요.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /되돌리기/ })).toBeNull();
+
+    rerender(<PreviewCompareCard compare={compare({ state: 'reverted' })} canDecide onKeep={vi.fn()} onRevert={vi.fn()} />);
+    expect(screen.getByText(/되돌렸어요/)).toBeTruthy();
+
+    rerender(
+      <PreviewCompareCard
+        compare={compare({ error: '그 뒤로 프리뷰가 새로 떠서 되돌릴 수 없습니다.' })}
+        canDecide
+        onKeep={vi.fn()}
+        onRevert={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('그 뒤로 프리뷰가 새로 떠서 되돌릴 수 없습니다.')).toBeTruthy();
+  });
+
+  it('크게 보기는 화면 가득 펼치고 Esc 로 닫힌다', () => {
+    render(<PreviewCompareCard compare={compare()} canDecide onKeep={vi.fn()} onRevert={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /크게 보기/ }));
+    expect(screen.getByRole('dialog', { name: /크게 보기/ })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('브리지의 화면 찍기 답', () => {
+  const frame = { qeploy: 'pin', v: 1, type: 'capture', id: 'p3' };
+
+  it('그림 data URL 만 받는다', () => {
+    expect(parseBridgeMessage({ ...frame, image: BEFORE.image, width: 1600, height: 1000 })).toEqual({
+      type: 'capture',
+      id: 'p3',
+      shot: BEFORE,
+    });
+    // 못 찍었으면 null — 비교 없이 넘어간다
+    expect(parseBridgeMessage({ ...frame, image: null })).toEqual({ type: 'capture', id: 'p3', shot: null });
+    // 그림이 아닌 data URL·다른 주소는 버린다
+    expect(parseBridgeMessage({ ...frame, image: 'data:text/html;base64,PHNjcmlwdD4=', width: 1, height: 1 })).toEqual({
+      type: 'capture',
+      id: 'p3',
+      shot: null,
+    });
+    expect(parseBridgeMessage({ ...frame, image: 'https://evil.test/x.png', width: 1, height: 1 })).toEqual({
+      type: 'capture',
+      id: 'p3',
+      shot: null,
+    });
+  });
+});

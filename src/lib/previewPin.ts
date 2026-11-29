@@ -62,10 +62,17 @@ export type PreviewPinMark = {
   stale: boolean;
 };
 
+/** 브리지가 찍은 지금 화면 한 장(변경 전후 비교). `image` 는 data URL */
+export type PreviewShot = { image: string; width: number; height: number };
+
+/** 찍은 그림이 이보다 크면 받지 않는다(data URL 길이). 1600px 너비 화면이 보통 수백 KB 다 */
+export const MAX_SHOT_DATA_URL = 8 * 1024 * 1024;
+
 export type BridgeMessage =
   | { type: 'ready'; caps: string[] }
   | { type: 'hit'; x: number; y: number; bounds?: PinBounds }
-  | { type: 'result'; id: string; result: PinResult };
+  | { type: 'result'; id: string; result: PinResult }
+  | { type: 'capture'; id: string; shot: PreviewShot | null };
 
 const isRatio = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
 
@@ -95,6 +102,21 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
       if (!isRatio(message.x) || !isRatio(message.y)) return null;
       const bounds = cleanBounds(message.bounds);
       return bounds ? { type: 'hit', x: message.x, y: message.y, bounds } : { type: 'hit', x: message.x, y: message.y };
+    }
+    case 'capture': {
+      if (typeof message.id !== 'string') return null;
+      const image = message.image;
+      const width = message.width;
+      const height = message.height;
+      const valid =
+        typeof image === 'string' &&
+        image.length <= MAX_SHOT_DATA_URL &&
+        /^data:image\/(png|webp|jpeg);base64,/.test(image) &&
+        typeof width === 'number' &&
+        typeof height === 'number' &&
+        width > 0 &&
+        height > 0;
+      return { type: 'capture', id: message.id, shot: valid ? { image, width, height } : null };
     }
     case 'result': {
       const result = message.result;

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -11,7 +12,9 @@ import {
 } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, SendHorizontal, X } from 'lucide-react';
-import { circled, markLabel, toPinPayload, type PreviewPinMark } from '@/lib/previewPin';
+import { circled, markBounds, markLabel, toPinPayload, type PinBounds, type PreviewPinMark } from '@/lib/previewPin';
+import PreviewCompareCard from '@/components/layout/project/PreviewCompareCard';
+import type { PreviewCompareController } from '@/components/layout/project/usePreviewCompare';
 import {
   postConversationMessageCreate,
   postProjectConversationCreate,
@@ -156,6 +159,12 @@ type AgentConversationPanelProps = {
   onRemovePreviewPin?: (ref: string) => void;
   /** 짚은 곳이 메시지와 함께 서버에 닿았다 — 칩을 비운다 */
   onPreviewPinsSent?: () => void;
+  /**
+   * 변경 전후 비교. 보내기 직전에 프리뷰를 찍고, 작업이 끝나면 알린다. 비교 카드는 그 작업의 마지막 답 아래에 그린다
+   */
+  previewCompare?: PreviewCompareController;
+  /** 비교 카드에서 그대로 두기·되돌리기를 고르는가. 저장소가 있으면 결과 승인이 정한다 */
+  canDecidePreviewCompare?: boolean;
 };
 
 type PinPayload = NonNullable<PostConversationMessageCreateReqType['pins']>[number];
@@ -308,6 +317,8 @@ function AgentConversationPanel({
   previewPins,
   onRemovePreviewPin,
   onPreviewPinsSent,
+  previewCompare,
+  canDecidePreviewCompare = true,
   onCloudConnectRequired,
   restoreToken = 0,
   canRestoreDraft = true,
@@ -563,6 +574,25 @@ function AgentConversationPanel({
     보이고 있어서, 위 줄에서 또 펼치면 같은 것이 두 군데 뜬다.
   */
   const taskLogAnchors = useMemo(() => findTaskLogAnchors(displayMessages), [displayMessages]);
+  const compares = useMemo(() => previewCompare?.compares ?? {}, [previewCompare?.compares]);
+  /** 답 메시지에 붙지 못한(아직 서버 목록에 없는) 작업의 비교 */
+  const unanchoredCompareIds = useMemo(() => {
+    const anchored = new Set(taskLogAnchors.values());
+    return Object.keys(compares).filter((taskId) => !anchored.has(taskId));
+  }, [compares, taskLogAnchors]);
+  const renderCompare = (taskId: string) => {
+    const compare = compares[taskId];
+    if (!compare || !previewCompare) return null;
+    return (
+      <PreviewCompareCard
+        key={`compare-${taskId}`}
+        compare={compare}
+        canDecide={canDecidePreviewCompare}
+        onKeep={() => previewCompare.onKeep(taskId)}
+        onRevert={() => previewCompare.onRevert(taskId)}
+      />
+    );
+  };
   const pollAbortRef = useRef<AbortController | null>(null);
 
   /*
@@ -695,6 +725,12 @@ function AgentConversationPanel({
         throw new Error('AI 제공자가 선택되지 않았습니다. 본인 AI API 키를 먼저 등록해 주세요.');
       }
 
+      // 고치기 전 화면. 프리뷰가 떠 있고 브리지가 찍기를 알 때만 — 못 찍으면 비교 없이 보낸다
+      const pinBounds = (previewPins ?? [])
+        .map(markBounds)
+        .filter((bounds): bounds is PinBounds => bounds != null);
+      const beforeShot = previewCompare ? await previewCompare.captureBeforeSend() : null;
+
       const createdMessage = await postConversationMessageCreate(targetConversationId, {
         content,
         aiProvider: selectedProvider,
@@ -717,6 +753,7 @@ function AgentConversationPanel({
       rememberConversationTaskId(targetConversationId, taskId);
       setRunningTaskId(taskId);
       onConversationActivity?.(targetConversationId);
+      if (beforeShot) previewCompare?.onStarted(taskId, beforeShot, pinBounds);
 
       const sessionMessages = readSessionMessages(targetConversationId);
       const lastUserIndex = [...sessionMessages]
@@ -737,6 +774,7 @@ function AgentConversationPanel({
         signal: controller.signal,
         onProgress: captureTaskProgress,
       });
+      previewCompare?.onSettled(taskId, task.status);
 
       const pendingApprovalId = await resolvePendingApprovalId(
         task,
@@ -905,6 +943,7 @@ function AgentConversationPanel({
           return SETTLED_AGENT_TASK_STATUSES.has(nextTask.status);
         },
       });
+      previewCompare?.onSettled(taskId, task.status);
       const nextPendingApprovalId = await resolvePendingApprovalId(task, projectId, conversationId);
       const pendingApprovalId = nextPendingApprovalId === approvalId ? null : nextPendingApprovalId;
 
@@ -1663,15 +1702,20 @@ function AgentConversationPanel({
                 ))
               : displayMessages.map((message) => {
                   const logTaskId = taskLogAnchors.get(message.messageId) ?? null;
+                  const compare = logTaskId ? compares[logTaskId] : undefined;
                   return (
-                    <MessageBubble
-                      key={message.messageId}
-                      message={message}
-                      logTaskId={logTaskId !== liveTaskId ? logTaskId : null}
-                      onTaskLogExpand={releaseBottomPin}
-                    />
+                    <Fragment key={message.messageId}>
+                      <MessageBubble
+                        message={message}
+                        logTaskId={logTaskId !== liveTaskId ? logTaskId : null}
+                        onTaskLogExpand={releaseBottomPin}
+                      />
+                      {compare ? renderCompare(compare.taskId) : null}
+                    </Fragment>
                   );
                 })}
+            {/* 답 메시지가 아직 오지 않은 작업의 비교는 결정할 것들 앞에 둔다 */}
+            {showMessageSkeletons ? null : unanchoredCompareIds.map((taskId) => renderCompare(taskId))}
             {/*
             무엇을 정했는지. 답하는 폼이 사라진 자리를 대신하는 **읽기 전용** 기록이다.
 

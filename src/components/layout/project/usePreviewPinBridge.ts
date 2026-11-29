@@ -7,7 +7,11 @@ import {
   scopesOf,
   type PinBounds,
   type PreviewPinMark,
+  type PreviewShot,
 } from '@/lib/previewPin';
+
+/** 화면 찍기는 문서 전체를 복제하므로 짚기보다 오래 걸린다. 브리지 쪽 상한(5초)보다 조금 길게 */
+const CAPTURE_TIMEOUT_MS = 6000;
 
 export type PinBridgeStatus = 'pending' | 'ready' | 'unavailable';
 
@@ -33,6 +37,8 @@ export function usePreviewPinBridge({
   const frame = `${frameKey}|${previewUrl}`;
   const frameRef = useRef(frame);
   const [readyFor, setReadyFor] = useState<string | null>(null);
+  const [capsFor, setCapsFor] = useState<{ frame: string; caps: string[] }>({ frame: '', caps: [] });
+  const captures = useRef(new Map<string, (shot: PreviewShot | null) => void>());
   const [silentFor, setSilentFor] = useState<string | null>(null);
   const [hoverState, setHoverState] = useState<{ frame: string; bounds: PinBounds | null }>({ frame, bounds: null });
   const hoverInFlight = useRef(false);
@@ -40,6 +46,8 @@ export function usePreviewPinBridge({
   const counter = useRef(0);
 
   const status: PinBridgeStatus = readyFor === frame ? 'ready' : silentFor === frame ? 'unavailable' : 'pending';
+  /** 이 문서의 브리지가 화면 찍기를 아는가(게이트웨이가 넣은 브리지 판에 따라 다르다) */
+  const canCapture = status === 'ready' && capsFor.frame === frame && capsFor.caps.includes('capture');
   const hover = hoverState.frame === frame ? hoverState.bounds : null;
 
   const post = useCallback(
@@ -84,6 +92,15 @@ export function usePreviewPinBridge({
       if (!message) return;
       if (message.type === 'ready') {
         setReadyFor(frameRef.current);
+        setCapsFor({ frame: frameRef.current, caps: message.caps });
+        return;
+      }
+      if (message.type === 'capture') {
+        const waiter = captures.current.get(message.id);
+        if (waiter) {
+          captures.current.delete(message.id);
+          waiter(message.shot);
+        }
         return;
       }
       if (message.type === 'hit') {
@@ -158,7 +175,30 @@ export function usePreviewPinBridge({
     [clearHover, post, setMarks],
   );
 
-  return { status, hover, clearHover, requestHover, probe, scroll };
+  /**
+   * 지금 보이는 화면을 한 장 찍는다(변경 전후 비교). 브리지가 답하지 않거나 못 찍으면 null — 비교를 빼고 넘어간다.
+   */
+  const capture = useCallback((): Promise<PreviewShot | null> => {
+    counter.current += 1;
+    const id = `p${counter.current}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        captures.current.delete(id);
+        resolve(null);
+      }, CAPTURE_TIMEOUT_MS);
+      captures.current.set(id, (shot) => {
+        window.clearTimeout(timer);
+        resolve(shot);
+      });
+      if (!post({ type: 'capture', id, maxWidth: 1600 })) {
+        window.clearTimeout(timer);
+        captures.current.delete(id);
+        resolve(null);
+      }
+    });
+  }, [post]);
+
+  return { status, hover, clearHover, requestHover, probe, scroll, capture, canCapture };
 }
 
 export type PreviewPinBridge = ReturnType<typeof usePreviewPinBridge>;
