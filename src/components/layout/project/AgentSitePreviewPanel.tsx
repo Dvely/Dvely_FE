@@ -1,4 +1,4 @@
-import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Crosshair, ExternalLink, RotateCcw, X } from 'lucide-react';
 import { extractApiErrorMessage } from '@/utils/response';
 import type { AgentPreviewPhase } from '@/components/layout/project/agentPreview.utils';
@@ -7,7 +7,7 @@ import {
   PREVIEW_CLOSE_LABEL,
   type PreviewCloseState,
 } from '@/lib/previewClose';
-import type { PreviewPinMark } from '@/lib/previewPin';
+import type { PreviewPinMark, PreviewShot } from '@/lib/previewPin';
 import { PreviewPinOverlay } from '@/components/layout/project/PreviewPinLayer';
 import { usePreviewPinBridge } from '@/components/layout/project/usePreviewPinBridge';
 
@@ -47,6 +47,11 @@ type AgentSitePreviewPanelProps = {
     active: boolean;
     onActiveChange: (active: boolean) => void;
   };
+  /**
+   * 화면 찍기(변경 전후 비교). 새 문서의 브리지가 찍기를 알면 찍는 함수를, 아니면 null 을 준다 — 문서가 새로
+   * 뜰 때마다 다시 부른다. 그래서 부르는 쪽은 "고친 뒤 새로 뜬 화면" 이 언제 준비됐는지 안다.
+   */
+  onCaptureReady?: (capture: (() => Promise<PreviewShot | null>) | null) => void;
 };
 
 function PreviewSkeleton() {
@@ -80,6 +85,7 @@ function AgentSitePreviewPanel({
   failureAction = null,
   onClosePreview,
   pin,
+  onCaptureReady,
 }: AgentSitePreviewPanelProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [ownMarks, setOwnMarks] = useState<PreviewPinMark[]>([]);
@@ -87,6 +93,10 @@ function AgentSitePreviewPanel({
   const setPinMarks = pin?.setMarks ?? setOwnMarks;
   const bridge = usePreviewPinBridge({ iframeRef, frameKey, previewUrl, setMarks: setPinMarks });
   const canPin = Boolean(pin) && bridge.status === 'ready';
+  const { canCapture, capture } = bridge;
+  useEffect(() => {
+    onCaptureReady?.(canCapture ? capture : null);
+  }, [canCapture, capture, frameKey, previewUrl, onCaptureReady]);
   const isPinning = Boolean(pin?.active) && canPin;
   /*
     닫기 확인을 연 프리뷰 주소. 주소가 바뀌면(다시 띄움·토큰 회전) 확인이 저절로 걷힌다 —
