@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { getAgentTaskEventList, postAgentTaskPreviewRevert } from '@/api/agent';
 import { extractApiErrorMessage } from '@/utils/response';
-import type { PinBounds, PreviewShot } from '@/lib/previewPin';
+import type { PreviewShot } from '@/lib/previewPin';
 import type { PreviewCompare } from '@/components/layout/project/PreviewCompareCard';
 
 /**
@@ -31,7 +31,7 @@ const AFTER_CAPTURE_DELAY_MS = 700;
 export type PreviewCompareController = {
   compares: Record<string, PreviewCompare>;
   captureBeforeSend: () => Promise<PreviewShot | null>;
-  onStarted: (taskId: string, before: PreviewShot, pins: PinBounds[]) => void;
+  onStarted: (taskId: string, before: PreviewShot) => void;
   onSettled: (taskId: string, status: string) => void;
   onKeep: (taskId: string) => void;
   onRevert: (taskId: string) => void;
@@ -87,14 +87,13 @@ export function usePreviewCompare({ reloadPreview }: { reloadPreview: () => void
     return capture ? capture() : null;
   }, []);
 
-  const onStarted = useCallback((taskId: string, before: PreviewShot, pins: PinBounds[]) => {
+  const onStarted = useCallback((taskId: string, before: PreviewShot) => {
     const next = {
       ...entriesRef.current,
       [taskId]: {
         taskId,
         before,
         after: null,
-        pins,
         state: 'waiting' as const,
         error: null,
         frameAtBefore: frameSeq.current,
@@ -159,7 +158,6 @@ export function usePreviewCompare({ reloadPreview }: { reloadPreview: () => void
         taskId: entry.taskId,
         before: entry.before,
         after: entry.after,
-        pins: entry.pins,
         state: entry.state,
         error: entry.error,
       };
