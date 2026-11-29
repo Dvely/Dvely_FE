@@ -14,6 +14,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, SendHorizontal, X } from 'lucide-react';
 import { circled, markLabel, toPinPayload, type PreviewPinMark } from '@/lib/previewPin';
 import PreviewCompareCard from '@/components/layout/project/PreviewCompareCard';
+import AgentSkillsChip from '@/components/layout/agentSkills/AgentSkillsChip';
 import type { PreviewCompareController } from '@/components/layout/project/usePreviewCompare';
 import {
   postConversationMessageCreate,
@@ -1892,23 +1893,30 @@ function AgentConversationPanel({
             </button>
           </div>
         ) : null}
-        {canChooseProvider ? (
-          <label className="mb-2 flex items-center gap-2">
-            <span className="text-[12px] text-[#94a3b8]">AI</span>
-            <select
-              value={selectedProvider}
-              disabled={isInputLocked}
-              onChange={(event) => setSelectedProvider(event.target.value)}
-              className="h-7 rounded-lg border border-[#e2e8f0] bg-white px-2 text-[12px] text-[#334155] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {providerOptions.map((option) => (
-                <option key={option.provider} value={option.provider}>
-                  {aiProviderLabel(option.provider)}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
+        {/*
+          고른 AI 옆에 기본 스킬 칩(#226). 스킬이 붙는 제공자(Claude Code·Codex)일 때만 칩이 그려진다 — 셀렉트도
+          칩도 없으면 빈 줄이 자리를 먹지 않게 감춘다(empty:hidden).
+        */}
+        <div className="mb-2 flex flex-wrap items-center gap-2 empty:hidden">
+          {canChooseProvider ? (
+            <label className="flex items-center gap-2">
+              <span className="text-[12px] text-[#94a3b8]">AI</span>
+              <select
+                value={selectedProvider}
+                disabled={isInputLocked}
+                onChange={(event) => setSelectedProvider(event.target.value)}
+                className="h-7 rounded-lg border border-[#e2e8f0] bg-white px-2 text-[12px] text-[#334155] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {providerOptions.map((option) => (
+                  <option key={option.provider} value={option.provider}>
+                    {aiProviderLabel(option.provider)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {selectedProvider ? <AgentSkillsChip provider={selectedProvider} /> : null}
+        </div>
         <div className="mb-2 flex flex-wrap gap-2">
           {suggestedPrompts.map(({ label, prompt }) => (
             <button
