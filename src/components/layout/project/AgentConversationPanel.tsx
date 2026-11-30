@@ -904,7 +904,7 @@ function AgentConversationPanel({
     }: {
       approvalId: number;
       action: 'approve' | 'reject';
-      taskId: string;
+      taskId: string | null;
       payload?: Record<string, string>;
       rejectOption?: RejectOption['option'];
     }) => {
@@ -912,6 +912,16 @@ function AgentConversationPanel({
         await postApprovalApprove(approvalId, payload);
       } else {
         await postApprovalReject(approvalId, rejectOption);
+      }
+
+      /*
+        작업에 묶이지 않은 승인(서버·DB 생성 — 서버가 taskId 없이 만든다)은 결정을 보내면 끝이다.
+        이어 달릴 작업이 없고, 실제 생성은 워커가 비동기로 돌린다. 예전에는 여기서도 작업 ID 를
+        요구해, 새로고침했거나 다른 창에서 연 대화에서는 "작업 ID 를 찾지 못했습니다" 만 뜨고 승인을
+        보낼 수 없었다(작업 ID 는 이 창의 메모리에만 있다)
+      */
+      if (!taskId) {
+        return { task: null, pendingApprovalId: null, decidedApprovalId: approvalId };
       }
 
       pollAbortRef.current?.abort();
@@ -951,13 +961,13 @@ function AgentConversationPanel({
       const targetConversationId = conversationId;
       if (targetConversationId == null) return;
 
-      rememberConversationTaskId(targetConversationId, task.taskId);
+      if (task) rememberConversationTaskId(targetConversationId, task.taskId);
 
       // 찾았으면 띄운다. 태스크가 끝났어도 승인이 남아 있으면 사용자가 눌러야 할 것이다
       setPendingApprovalId(pendingApprovalId);
       setRetryableTask(isRetryableFailure(task) ? task : null);
       // 승인 뒤 이어 달리다 되물을 수도 있다
-      setAwaitingInput(toAwaitingInput(task, task.taskId));
+      setAwaitingInput(task ? toAwaitingInput(task, task.taskId) : null);
 
       // 태스크가 끝났으면 게이트 안내와 결과가 서버에 기록돼 있다.
       // 로컬 임시 메시지를 덧붙이면 곧 도착할 서버 메시지와 겹치므로 오버레이를 비우고
@@ -1605,11 +1615,8 @@ function AgentConversationPanel({
       return;
     }
 
-    const taskId = activeApproval.taskId?.trim() || readConversationTaskId(conversationId);
-    if (!taskId) {
-      setAlertMessage('이어서 진행할 작업 ID를 찾지 못했습니다.');
-      return;
-    }
+    // 없으면 작업에 묶이지 않은 승인이다 — 결정만 보낸다(위 mutationFn 참고)
+    const taskId = activeApproval.taskId?.trim() || readConversationTaskId(conversationId) || null;
 
     decideApprovalMutation.mutate({
       approvalId: activeApproval.approvalId,
