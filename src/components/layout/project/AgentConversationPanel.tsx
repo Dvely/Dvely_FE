@@ -108,17 +108,6 @@ import {
   writeSessionMessages,
 } from '@/components/layout/project/agentChat.utils';
 
-const suggestedPrompts = [
-  {
-    label: '포트폴리오 만들기',
-    prompt: 'React + Vite로 포트폴리오 사이트를 만들어줘.',
-  },
-  {
-    label: '기존 레포 수정',
-    prompt: '현재 프로젝트에서 수정하고 싶은 부분을 알려줄게.',
-  },
-] as const;
-
 type AgentConversationPanelProps = {
   /**
    * 클라우드 연결이 없어서 멈춘 되묻기를 바깥에 알린다.
@@ -1923,19 +1912,6 @@ function AgentConversationPanel({
             </label>
           ) : null}
           {selectedProvider ? <AgentSkillsChip provider={selectedProvider} /> : null}
-        </div>
-        <div className="mb-2 flex flex-wrap gap-2">
-          {suggestedPrompts.map(({ label, prompt }) => (
-            <button
-              key={label}
-              type="button"
-              disabled={isInputLocked}
-              onClick={() => setInput(prompt)}
-              className="rounded-full border border-[#e2e8f0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#475569] transition hover:border-[#c4b5fd] hover:text-[#7c3aed] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {label}
-            </button>
-          ))}
         </div>
         {previewPins && previewPins.length > 0 ? (
           /*
