@@ -44,6 +44,8 @@ vi.mock('@/api/approvals', () => ({
 }));
 
 vi.mock('@/api/user', () => ({ refreshUserInfoInBackground: vi.fn() }));
+// 기본 스킬 칩(#226)은 따로 본다(AgentSkills.test.tsx). 여기서는 설정을 못 읽은 것처럼 칩을 감춘다
+vi.mock('@/api/agentSkills', () => ({ useAgentSkillSettingsQuery: () => ({ data: undefined }) }));
 
 const { default: AgentConversationPanel } =
   await import('@/components/layout/project/AgentConversationPanel');

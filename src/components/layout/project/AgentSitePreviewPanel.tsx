@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ExternalLink, RotateCcw, X } from 'lucide-react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { Crosshair, ExternalLink, RotateCcw, X } from 'lucide-react';
 import { extractApiErrorMessage } from '@/utils/response';
 import type { AgentPreviewPhase } from '@/components/layout/project/agentPreview.utils';
 import {
@@ -7,6 +7,9 @@ import {
   PREVIEW_CLOSE_LABEL,
   type PreviewCloseState,
 } from '@/lib/previewClose';
+import type { PreviewPinMark, PreviewShot } from '@/lib/previewPin';
+import { PreviewPinOverlay } from '@/components/layout/project/PreviewPinLayer';
+import { usePreviewPinBridge } from '@/components/layout/project/usePreviewPinBridge';
 
 type AgentSitePreviewPanelProps = {
   phase: AgentPreviewPhase;
@@ -34,6 +37,21 @@ type AgentSitePreviewPanelProps = {
   failureAction?: { label: string; onClick: () => void } | null;
   /** 컨테이너를 끈다. 되돌릴 수 없으므로 확인을 받은 뒤에만 부른다 */
   onClosePreview: () => void;
+  /**
+   * 프리뷰에서 짚기(#211, 설계 §16.5). 짚은 곳은 대화 입력창의 칩이 되므로 상태는 페이지가 갖는다. 없으면 짚기 버튼을
+   * 그리지 않는다
+   */
+  pin?: {
+    marks: PreviewPinMark[];
+    setMarks: Dispatch<SetStateAction<PreviewPinMark[]>>;
+    active: boolean;
+    onActiveChange: (active: boolean) => void;
+  };
+  /**
+   * 화면 찍기(변경 전후 비교). 새 문서의 브리지가 찍기를 알면 찍는 함수를, 아니면 null 을 준다 — 문서가 새로
+   * 뜰 때마다 다시 부른다. 그래서 부르는 쪽은 "고친 뒤 새로 뜬 화면" 이 언제 준비됐는지 안다.
+   */
+  onCaptureReady?: (capture: (() => Promise<PreviewShot | null>) | null) => void;
 };
 
 function PreviewSkeleton() {
@@ -66,7 +84,20 @@ function AgentSitePreviewPanel({
   rebuildError = '',
   failureAction = null,
   onClosePreview,
+  pin,
+  onCaptureReady,
 }: AgentSitePreviewPanelProps) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [ownMarks, setOwnMarks] = useState<PreviewPinMark[]>([]);
+  const pinMarks = pin?.marks ?? ownMarks;
+  const setPinMarks = pin?.setMarks ?? setOwnMarks;
+  const bridge = usePreviewPinBridge({ iframeRef, frameKey, previewUrl, setMarks: setPinMarks });
+  const canPin = Boolean(pin) && bridge.status === 'ready';
+  const { canCapture, capture } = bridge;
+  useEffect(() => {
+    onCaptureReady?.(canCapture ? capture : null);
+  }, [canCapture, capture, frameKey, previewUrl, onCaptureReady]);
+  const isPinning = Boolean(pin?.active) && canPin;
   /*
     닫기 확인을 연 프리뷰 주소. 주소가 바뀌면(다시 띄움·토큰 회전) 확인이 저절로 걷힌다 —
     다른 프리뷰를 두고 연 확인이 새 프리뷰 위에 남아 있으면 엉뚱한 것을 닫게 된다.
@@ -101,48 +132,89 @@ function AgentSitePreviewPanel({
     */
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[#e2e8f0] bg-white px-4 py-2">
+        {/*
+          도구줄은 늘 한 줄이고 높이가 정해져 있다(#225).
+
+          안내 문구가 길어져 두 줄이 되면 아래 미리보기가 작업 도중에 통째로 내려간다 — 짚은 자리와 실제 단추가
+          어긋나 보이고, 고치기 전·후 찍은 화면의 크기도 달라진다. 그래서 문구는 한 줄로 자르고(전체는 title),
+          단추는 줄바꿈도 줄어들지도 않는다. 폭이 모자라면(휴대폰) 문구는 앞머리만 남기고 도구줄을 옆으로 민다.
+        */}
+        <div
+          data-testid="preview-toolbar"
+          className="flex h-12 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto overflow-y-hidden border-b border-[#e2e8f0] bg-white px-4"
+        >
           {/*
             잠근 이유는 버튼 옆에 그대로 적는다. 이유 없이 잠그면 고장과 구별되지 않는다(#173 과 같은 원칙).
           */}
           {closeBlockedReason ? (
-            <p className="mr-auto text-[12px] leading-relaxed text-[#64748b]" role="status">
+            <p
+              className="min-w-24 flex-1 truncate text-[12px] leading-relaxed text-[#64748b]"
+              role="status"
+              title={closeBlockedReason}
+            >
               {closeBlockedReason}
             </p>
           ) : null}
-          <button
-            type="button"
-            onClick={onLoadPreview}
-            // 닫는 동안 다시 띄우면 닫히는 세션에 도로 붙거나 새로 띄우는 것과 엇갈린다
-            disabled={isClosingPreview}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <RotateCcw className="size-3.5" />
-            다시 띄우기
-          </button>
-          <a
-            href={previewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            /*
-              프리뷰 주소에는 열람 토큰이 실린다. 지금은 같은 오리진이라 link_url 로 나가지 않지만,
-              게이트웨이를 다른 호스트로 옮기는 순간 외부 링크가 되어 토큰째 나간다 — 미리 막는다
-            */
-            data-ga-ignore
-            data-ga-label="프리뷰 새 탭에서 보기"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc]"
-          >
-            <ExternalLink className="size-3.5" />새 탭에서 보기
-          </a>
-          <button
-            type="button"
-            onClick={() => setConfirmingCloseUrl(previewUrl)}
-            disabled={closeBlockedReason !== null || isClosingPreview || isConfirmingClose}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#b91c1c] transition hover:bg-[#fef2f2] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <X className="size-3.5" />
-            {isClosingPreview ? '닫는 중' : PREVIEW_CLOSE_LABEL}
-          </button>
+          {/* 안내가 없을 때도 단추는 오른쪽에 붙는다. 넘칠 때는 auto 여백이 0 이 되어 왼쪽이 잘리지 않는다 */}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {pin ? (
+              <button
+                type="button"
+                aria-pressed={isPinning}
+                onClick={() => pin.onActiveChange(!isPinning)}
+                disabled={!canPin}
+                title={
+                  bridge.status === 'unavailable'
+                    ? '이 프리뷰에서는 짚을 수 없습니다 — 다시 띄우기를 눌러 보세요'
+                    : bridge.status === 'pending'
+                      ? '프리뷰를 확인하는 중입니다'
+                      : '프리뷰에서 고칠 곳을 짚어 대화에 붙입니다'
+                }
+                data-ga-label="프리뷰 짚기"
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 whitespace-nowrap py-1.5 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  isPinning
+                    ? 'border-[#7c3aed] bg-[#7c3aed] text-white hover:bg-[#6d28d9]'
+                    : 'border-[#e2e8f0] bg-white text-[#334155] hover:bg-[#f8fafc]'
+                }`}
+              >
+                <Crosshair className="size-3.5" />
+                {isPinning ? '짚기 끝내기' : '짚기'}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onLoadPreview}
+              // 닫는 동안 다시 띄우면 닫히는 세션에 도로 붙거나 새로 띄우는 것과 엇갈린다
+              disabled={isClosingPreview}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 whitespace-nowrap text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RotateCcw className="size-3.5" />
+              다시 띄우기
+            </button>
+            <a
+              href={previewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              /*
+                프리뷰 주소에는 열람 토큰이 실린다. 지금은 같은 오리진이라 link_url 로 나가지 않지만,
+                게이트웨이를 다른 호스트로 옮기는 순간 외부 링크가 되어 토큰째 나간다 — 미리 막는다
+              */
+              data-ga-ignore
+              data-ga-label="프리뷰 새 탭에서 보기"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 whitespace-nowrap text-[12px] font-medium text-[#334155] transition hover:bg-[#f8fafc]"
+            >
+              <ExternalLink className="size-3.5" />새 탭에서 보기
+            </a>
+            <button
+              type="button"
+              onClick={() => setConfirmingCloseUrl(previewUrl)}
+              disabled={closeBlockedReason !== null || isClosingPreview || isConfirmingClose}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 whitespace-nowrap text-[12px] font-medium text-[#b91c1c] transition hover:bg-[#fef2f2] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <X className="size-3.5" />
+              {isClosingPreview ? '닫는 중' : PREVIEW_CLOSE_LABEL}
+            </button>
+          </div>
         </div>
         {/*
           닫기 전에 무엇을 잃는지 말한다(#184).
@@ -238,13 +310,28 @@ function AgentSitePreviewPanel({
           401 → 빈 화면이 된다. 불투명 오리진이라 **그 실패를 여기서 감지할 수도 없다.**
           근본 해소는 프리뷰 전용 오리진 분리이고 서버 쪽 백로그다.
         */}
-        <iframe
-          key={frameKey}
-          src={previewUrl}
-          title="사이트 미리보기"
-          referrerPolicy="no-referrer"
-          className="min-h-0 flex-1 border-0 bg-white"
-        />
+        {/*
+          짚기(#211): 덮개는 iframe 위에만 깐다. 이 동안 앱은 누름을 받지 않고, 휠은 브리지로 넘겨 프리뷰를 스크롤한다.
+          브리지의 답은 이 iframe 의 창에서 온 것만 받는다(usePreviewPinBridge).
+        */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <iframe
+            ref={iframeRef}
+            key={frameKey}
+            src={previewUrl}
+            title="사이트 미리보기"
+            referrerPolicy="no-referrer"
+            className="min-h-0 flex-1 border-0 bg-white"
+          />
+          {isPinning && pin ? (
+            <PreviewPinOverlay
+              bridge={bridge}
+              marks={pinMarks}
+              setMarks={setPinMarks}
+              onExit={() => pin.onActiveChange(false)}
+            />
+          ) : null}
+        </div>
       </div>
     );
   }

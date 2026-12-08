@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import AgentSkillsSettingsSection from '@/components/layout/agentSkills/AgentSkillsSettingsSection';
 import MeAccountSettingsPanel from '@/components/layout/me/MeAccountSettingsPanel';
 import MeAiCredentialsPanel from '@/components/layout/me/MeAiCredentialsPanel';
 import MeApiTokensPanel from '@/components/layout/me/MeApiTokensPanel';
@@ -45,15 +46,22 @@ function MeSettingsContentPanel({
       />
     );
   } else if (activeSection === 'ai-credentials') {
+    /*
+      기본 스킬(#226)은 이 화면에만 둔다. 대화 안의 키 등록 시트도 MeAiCredentialsPanel 을 쓰지만, 거기서는 입력창의
+      칩이 같은 일을 한다.
+    */
     panel = (
-      <MeAiCredentialsPanel
-        onSaved={
-          onSetupComplete
-            ? (vendorLabel) =>
-                onSetupComplete(`${vendorLabel} 키를 등록했습니다 — 이어서 진행하세요`)
-            : undefined
-        }
-      />
+      <div className="flex flex-col gap-4">
+        <MeAiCredentialsPanel
+          onSaved={
+            onSetupComplete
+              ? (vendorLabel) =>
+                  onSetupComplete(`${vendorLabel} 키를 등록했습니다 — 이어서 진행하세요`)
+              : undefined
+          }
+        />
+        <AgentSkillsSettingsSection />
+      </div>
     );
   } else if (activeSection === 'api-tokens') {
     panel = <MeApiTokensPanel />;

@@ -56,6 +56,8 @@ import AgentChatListPanel from '@/components/layout/project/AgentChatListPanel';
 import AgentConversationPanel from '@/components/layout/project/AgentConversationPanel';
 import { postAgentTaskInput, usePreviewOwnerTaskQuery } from '@/api/agent';
 import AgentSitePreviewPanel from '@/components/layout/project/AgentSitePreviewPanel';
+import { usePreviewCompare } from '@/components/layout/project/usePreviewCompare';
+import type { PreviewPinMark } from '@/lib/previewPin';
 import CloudConnectGuidePanel from '@/components/layout/project/CloudConnectGuidePanel';
 import GithubRepositoryPicker from '@/components/layout/project/GithubRepositoryPicker';
 import ProjectCodeExplorerPanel from '@/components/layout/project/ProjectCodeExplorerPanel';
@@ -98,6 +100,12 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
   const [rightPanelView, setRightPanelView] = useState<RightPanelView>('preview');
   const [mobilePane, setMobilePane] = useState<MobilePane>('chat');
   const [previewFrameKey, setPreviewFrameKey] = useState(0);
+  /*
+    프리뷰에서 짚은 곳(#211). 짚기는 프리뷰 패널이 하고 칩은 대화 입력창에 보이므로 여기서 갖는다. 대화를 바꿔도 남는다 —
+    짚은 것은 프리뷰의 곳이지 대화의 것이 아니다.
+  */
+  const [previewPins, setPreviewPins] = useState<PreviewPinMark[]>([]);
+  const [isPinningPreview, setIsPinningPreview] = useState(false);
   /*
     클라우드 연결이 없어서 멈춘 배포.
 
@@ -355,6 +363,12 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
     },
   });
 
+  /*
+    변경 전후 비교. 작업이 끝나면 프리뷰를 새로 읽어 고친 뒤를 찍고, 되돌린 뒤에도 새로 읽어 고치기 전 화면을 띄운다
+  */
+  const reloadPreviewFrame = useCallback(() => setPreviewFrameKey((key) => key + 1), []);
+  const { controller: previewCompare, onCaptureReady } = usePreviewCompare({ reloadPreview: reloadPreviewFrame });
+
   const handleRefreshPreview = () => {
     setRightPanelView('preview');
     setPreviewFrameKey((key) => key + 1);
@@ -514,7 +528,7 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
         style={{ '--agent-chat-width': `${chatPanelWidth}px` } as React.CSSProperties}
       >
         <header className="flex items-center justify-between border-b border-[#f1f5f9] px-4 py-3">
-          <h1 className="text-[14px] font-bold text-[#0f172a]">SYS.AI Agent</h1>
+          <h1 className="text-[14px] font-bold text-[#0f172a]">Qeploy 에이전트</h1>
           <button type="button" className="text-[12px] font-medium text-[#7c3aed] hover:underline">
             도움말 보기
           </button>
@@ -589,6 +603,14 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
             canRestoreDraft={!isResolvingConversation}
             onAgentTaskActiveChange={handleAgentTaskActiveChange}
             isDeployInFlight={isDeployInFlight}
+            previewPins={previewPins}
+            onRemovePreviewPin={(ref) => setPreviewPins((marks) => marks.filter((mark) => mark.ref !== ref))}
+            onPreviewPinsSent={() => {
+              setPreviewPins([]);
+              setIsPinningPreview(false);
+            }}
+            previewCompare={previewCompare}
+            canDecidePreviewCompare={!isRepositoryConnected}
           />
         )}
         <div
@@ -664,16 +686,20 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
               </button>
             </div>
             <div className="flex min-w-0 flex-1 items-center rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-3 py-1.5">
+              {/*
+                프리뷰 주소(게이트웨이 경로)는 보이지 않는다. 열람 토큰이 실려 있어 화면 녹화·공유에
+                그대로 찍히고, 사람에게는 뜻이 없다. 새 탭에서 보기·공유가 그 주소를 쓴다
+              */}
               <span className="truncate text-[12px] text-[#64748b]">
                 {connectedRepoLabel
                   ? `/${connectedRepoLabel}`
                   : previewPhase === 'ready'
-                    ? previewUrl
+                    ? `${formatProjectDisplayName(project.name, project.projectId)} 미리보기`
                     : '/'}
               </span>
             </div>
             <span className="hidden shrink-0 rounded-full bg-[#ede9fe] px-2 py-0.5 text-[10px] font-semibold text-[#7c3aed] sm:inline">
-              preview branch
+              프리뷰 브랜치
             </span>
           </div>
 
@@ -695,7 +721,7 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
               className="inline-flex h-8 cursor-default items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-2.5 text-[12px] font-semibold text-[#cbd5e1] sm:px-3"
             >
               <Share2 className="size-3.5" />
-              <span className="hidden sm:inline">Share</span>
+              <span className="hidden sm:inline">공유</span>
             </button>
             <button
               type="button"
@@ -763,6 +789,7 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
             failureAction={previewFailureAction}
             onClosePreview={handleClosePreview}
             frameKey={previewFrameKey}
+            onCaptureReady={onCaptureReady}
             isLoading={(isPreviewLoading || isPreviewAccessLoading) && !previewUrl}
             onLoadPreview={handleLoadPreview}
             failureReason={
@@ -777,6 +804,12 @@ function ProjectAgentPage({ projectId, project, returnedConversation }: ProjectA
             isProvisioning={
               projectPreview?.status === 'PROVISIONING' || provisionPreviewMutation.isPending
             }
+            pin={{
+              marks: previewPins,
+              setMarks: setPreviewPins,
+              active: isPinningPreview,
+              onActiveChange: setIsPinningPreview,
+            }}
           />
         )}
       </section>

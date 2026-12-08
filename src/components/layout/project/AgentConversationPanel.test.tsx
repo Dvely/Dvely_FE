@@ -67,6 +67,8 @@ vi.mock('@/api/approvals', () => ({
 }));
 
 vi.mock('@/api/user', () => ({ refreshUserInfoInBackground: vi.fn() }));
+// 기본 스킬 칩(#226)은 따로 본다(AgentSkills.test.tsx). 여기서는 설정을 못 읽은 것처럼 칩을 감춘다
+vi.mock('@/api/agentSkills', () => ({ useAgentSkillSettingsQuery: () => ({ data: undefined }) }));
 
 const { default: AgentConversationPanel } =
   await import('@/components/layout/project/AgentConversationPanel');
@@ -305,5 +307,103 @@ describe('승인 카드는 누를 수 없을 때 그렇게 보인다 (#173)', ()
     expect(approveButton().textContent?.trim()).toBe('승인');
     expect(approveButton().disabled).toBe(true);
     expect(document.body.textContent).toContain('곧 결정할 수 있습니다');
+  });
+
+  /*
+    #231. 서버·DB 생성 승인은 백엔드가 작업 없이 만든다(taskId 가 없다). 작업 ID 는 이 창의 메모리에만 있어
+    새로고침한 대화에서는 찾을 곳이 없는데, 예전에는 그때 "작업 ID 를 찾지 못했습니다" 만 띄우고 승인을 보내지
+    않았다. 결정만 보내고, 이어 달릴 작업이 없으니 폴링하지 않는다.
+  */
+  it('작업에 묶이지 않은 승인(서버 생성)은 새로 연 대화에서도 결정을 보내고 작업을 폴링하지 않는다', async () => {
+    approvalFixture = {
+      ...PENDING_APPROVAL,
+      approvalId: 9,
+      taskId: null,
+      type: 'SERVER_PROVISION',
+      conversationId: 231,
+      summary: 'EC2 백엔드 서버 생성',
+    };
+
+    // 이 창에서 한 번도 작업을 돌리지 않은 대화 — 새로고침한 뒤와 같다. 대화 7 은 앞 테스트들이 작업 ID 를
+    // 이 모듈 메모리에 남겨 둔다
+    renderPanel({ conversationId: 231 });
+    await waitFor(() => expect(approveButton().disabled).toBe(false));
+    fireEvent.click(approveButton());
+
+    await waitFor(() => expect(postApprovalApprove).toHaveBeenCalled());
+    expect(postApprovalApprove.mock.calls[0]?.[0]).toBe(9);
+    expect(pollAgentTask).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('작업 ID를 찾지 못했습니다');
+  });
+});
+
+/*
+  #211. 프리뷰에서 짚은 곳은 입력창 위 칩으로 보이고, 다음 메시지와 함께 간다. 서버가 받으면 칩을 비운다 — 남겨 두면
+  다음 메시지에 또 붙는다. 답을 기다리는 곳이 있으면 보내지 않는다(번호가 밀린다).
+*/
+describe('프리뷰에서 짚은 곳을 메시지에 붙인다 (#211)', () => {
+  const result = {
+    probeId: 'p1',
+    ok: true,
+    element: { type: 'button', text: '저장' },
+    scopes: [
+      { kind: 'element', type: 'button', text: '저장', bounds: { x: 0.2, y: 0.2, w: 0.1, h: 0.05 } },
+      { kind: 'group', type: 'form', id: 'profile', bounds: { x: 0, y: 0.1, w: 1, h: 0.3 } },
+    ],
+    defaultScope: 0,
+  };
+  const pinned = { ref: 'p1', result, scope: 1, waiting: false, stale: false };
+
+  function sendButton() {
+    const send = document.querySelector<HTMLButtonElement>('button[aria-label="전송"]');
+    if (!send) throw new Error('전송 버튼을 찾지 못했습니다');
+    return send;
+  }
+
+  it('칩을 보이고, 보내면 결과 그대로와 고른 칸이 가고, 서버가 받으면 비운다', async () => {
+    postConversationMessageCreate.mockResolvedValue({ taskId: '' });
+    const onPreviewPinsSent = vi.fn();
+    renderPanel({ previewPins: [pinned], onPreviewPinsSent });
+
+    expect(document.body.textContent).toMatch(/① 폼 #profile/);
+
+    fireEvent.change(composer(), { target: { value: '이걸 더 넓게' } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(postConversationMessageCreate).toHaveBeenCalled());
+    expect(postConversationMessageCreate.mock.calls[0][1]).toMatchObject({
+      content: '이걸 더 넓게',
+      pins: [{ result, scope: 1 }],
+    });
+    await waitFor(() => expect(onPreviewPinsSent).toHaveBeenCalled());
+  });
+
+  it('답을 기다리는 곳이 있으면 보내지 않는다', () => {
+    renderPanel({ previewPins: [{ ref: 'p2', result: null, scope: 0, waiting: true, stale: false }] });
+
+    fireEvent.change(composer(), { target: { value: '이것도' } });
+
+    expect(sendButton().disabled).toBe(true);
+    expect(document.body.textContent).toMatch(/① 찾는 중/);
+  });
+
+  it('칩의 × 로 뺀다', () => {
+    const onRemovePreviewPin = vi.fn();
+    renderPanel({ previewPins: [pinned], onRemovePreviewPin });
+
+    fireEvent.click(document.querySelector('button[aria-label="① 빼기"]') as HTMLButtonElement);
+
+    expect(onRemovePreviewPin).toHaveBeenCalledWith('p1');
+  });
+
+  it('짚은 곳이 없으면 지금처럼 글만 보낸다', async () => {
+    postConversationMessageCreate.mockResolvedValue({ taskId: '' });
+    renderPanel();
+
+    fireEvent.change(composer(), { target: { value: '고쳐줘' } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(postConversationMessageCreate).toHaveBeenCalled());
+    expect(postConversationMessageCreate.mock.calls[0][1]).not.toHaveProperty('pins');
   });
 });
